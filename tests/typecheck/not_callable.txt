@@ -1,0 +1,6 @@
+fn main() {
+    let x = 5
+    x()
+}
+---
+MQ3007: 'int' is not a function (3:6)

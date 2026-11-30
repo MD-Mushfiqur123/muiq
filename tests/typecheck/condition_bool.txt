@@ -1,0 +1,3 @@
+fn main() { if 1 { print(1) } }
+---
+MQ3005: condition must be bool, got 'int' (1:16)

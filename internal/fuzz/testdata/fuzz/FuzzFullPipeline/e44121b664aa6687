@@ -1,0 +1,2 @@
+go test fuzz v1
+string("fn fib(n int->int if n<A00 A A{A#return fib(n 0fib n%00}fn A(0{print%000")

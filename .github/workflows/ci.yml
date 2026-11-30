@@ -1,0 +1,69 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "0 3 * * *" # nightly fuzz run
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "stable"
+      - run: make lint
+
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "stable"
+      - run: go test -race -coverprofile=coverage.out ./...
+      - run: go tool cover -func=coverage.out | tail -1
+      - name: Enforce coverage target
+        run: |
+          total=$(go tool cover -func=coverage.out | tail -1 | awk '{print int($3)}')
+          echo "coverage: $total%"
+          if [ "$total" -lt 85 ]; then echo "coverage below 85%"; exit 1; fi
+      - name: Upload coverage
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage
+          path: coverage.out
+
+  fuzz:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "stable"
+      - name: Short fuzz on every run
+        run: go test -run='^$' -fuzz=FuzzFullPipeline -fuzztime=15s ./internal/fuzz/
+
+  nightly-fuzz:
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "stable"
+      - run: go test -run='^$' -fuzz=FuzzFullPipeline -fuzztime=5m ./internal/fuzz/
+      - run: go test -run='^$' -fuzz=FuzzLexer -fuzztime=5m ./internal/fuzz/
+
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "stable"
+      - run: go build ./...
+      - run: go build -o bin/muiq ./cmd/muiq && ./bin/muiq version

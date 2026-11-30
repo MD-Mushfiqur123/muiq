@@ -1,0 +1,18 @@
+fn main() { print(1 + 2 * 3) }
+---
+== function <script> (arity 0, locals 1, upvals 0) ==
+0000  MAKE_CLOSURE         0  fn main
+== function main (arity 0, locals 1, upvals 0) ==
+0000  PUSH_CONST           0  int 1
+0003  PUSH_CONST           1  int 2
+0006  PUSH_CONST           2  int 3
+0009  MUL             
+0010  ADD             
+0011  PRINT           
+0012  POP             
+0013  NIL             
+0014  RETURN          
+0003  STORE_GLOBAL         0
+0006  POP             
+0007  NIL             
+0008  RETURN          
