@@ -1,0 +1,240 @@
+# The Muiq Language Specification
+
+**Version 1.0.0-draft** — this document specifies Muiq v1. Muiq follows
+[semantic versioning](https://semver.org/): breaking language changes bump the
+major version, new (backward-compatible) features bump the minor version, and
+bug fixes bump the patch version.
+
+---
+
+## 1. Identity
+
+- **Name:** Muiq
+- **Tagline:** *A small language, built to teach how languages are built.*
+- **Target audience:** learners, compiler hobbyists, and engineers who want to
+  read a complete, production-shaped language implementation — lexer to VM to
+  GC — in a few thousand lines of readable Go.
+- **File extension:** `.muiq`
+- **CLI binary:** `muiq`
+
+Muiq is deliberately small. Every feature must pay for its complexity in the
+specification, the compiler, and the VM.
+
+---
+
+## 2. Design principles
+
+1. **Readable implementation over peak performance.** The VM targets
+   ~3x the speed of the bundled tree-walking baseline interpreter, not clox.
+2. **One obvious way** to do each thing.
+3. **Errors teach.** Every compile-time error carries a `line:col` position,
+   an error code, and (where possible) a "did you mean" suggestion.
+4. **v1 stays small.** Generics, modules, and concurrency are explicitly
+   deferred to v2.
+
+---
+
+## 3. Type system
+
+Muiq is **statically typed** and **nominal** (structural typing is a v2
+consideration). Types are inferred where unambiguous; annotations are required
+only on function signatures and struct declarations.
+
+### 3.1 Built-in types
+
+| Type    | Description                                  |
+|---------|----------------------------------------------|
+| `int`   | 64-bit signed integer                        |
+| `float` | 64-bit IEEE-754 floating point               |
+| `bool`  | `true` / `false`                             |
+| `str`   | Immutable UTF-8 string                       |
+| arrays  | `int[]`, `str[]`, `Foo[]`, ... (1-D in v1)   |
+| `nil`   | The type of the literal `nil`                |
+| struct  | Nominal, declared with `struct`              |
+
+### 3.2 Type rules
+
+- Integer literals default to `int`; literals containing `.` or `e` are
+  `float`.
+- `int` widens to `float` in mixed arithmetic and mixed comparisons; it never
+  widens implicitly in assignment (`let f: float = 1;` is an error).
+- Conditions (`if`, `while`, ternary) must be `bool` — no truthiness.
+- `bool` operations are short-circuiting (`&&`, `||`).
+- Function types are written `fn(int, int) -> int`.
+
+### 3.3 v1 type features NOT included
+
+No generics, no union/sum types, no interfaces, no type aliases, no enums.
+These are v2 candidates.
+
+---
+
+## 4. Memory model
+
+- **Stack:** local variables live in VM call frames (frame-relative slots).
+- **Heap:** strings, arrays, structs, and closures are heap objects managed by
+  Muiq's own **mark-and-sweep garbage collector** — not the host language's GC.
+- **GC policy (v1):** mark-and-sweep with an iterative gray-stack mark phase.
+  Collection triggers when `bytes_allocated >= next_gc`, where
+  `next_gc = bytes_allocated * 2` after each cycle. A `gc.collect()` builtin
+  forces a cycle, and `MYLANG_GC_STRESS=1` collects on every allocation for
+  testing.
+- No manual memory management, no pointers, no `unsafe` escape hatch.
+
+---
+
+## 5. Syntax overview
+
+C-family syntax; **semicolons are optional** (the lexer/parser treats a
+newline as a statement terminator unless an expression is obviously
+incomplete); **block scoping** via `{ }`; `//` line comments and
+`/* */` block comments. Identifiers are ASCII letters, digits, `_` (Unicode
+identifiers per UAX #31 are a v2 candidate).
+
+```muiq
+// A complete program
+struct Point {
+    x: int,
+    y: int,
+}
+
+fn fib(n: int) -> int {
+    if n < 2 {
+        return n;
+    }
+    return fib(n - 1) + fib(n - 2);
+}
+
+fn main() {
+    let p = Point { x: 1, y: 2 };
+    let xs = [1, 2, 3];
+    print(p.x + xs[0]);      // 2
+
+    let i = 0;
+    while i < 3 {
+        print(i);
+        i = i + 1;
+    }
+
+    for j in 0..3 {
+        print(j);            // 0 1 2
+    }
+
+    let greet = fn(name: str) -> str {
+        return "hi, " + name;
+    };
+    print(greet("muiq"));    // hi, muiq
+}
+```
+
+---
+
+## 6. Statements
+
+| Statement   | Form                                            |
+|-------------|-------------------------------------------------|
+| `let`       | `let name [: Type] = expr;`                     |
+| assignment  | `target = expr;` (also `+= -= *= /= %=`)        |
+| expression  | any expression as a statement                   |
+| `if`        | `if cond { } else if cond { } else { }`         |
+| `while`     | `while cond { }`                                |
+| `for-in`    | `for i in 0..n { }` (range) or `for x in xs { }` (array) |
+| `return`    | `return expr;` (bare `return;` only in `-> void` fns) |
+| `print`     | `print(expr);` — a statement-like builtin       |
+| block       | `{ stmt... }` introduces a new scope            |
+| `fn` decl   | `fn name(params) -> T { }` (top level or nested)|
+| `struct` decl | `struct Name { field: Type, ... }`            |
+
+## 7. Expressions and precedence
+
+From lowest to highest binding power:
+
+| Level | Operators                | Associativity |
+|-------|--------------------------|---------------|
+| 1     | `=` `+=` `-=` `*=` `/=` `%=` | right (statement-level) |
+| 2     | `||`                     | left          |
+| 3     | `&&`                     | left          |
+| 4     | `==` `!=`                | left          |
+| 5     | `<` `<=` `>` `>=`        | left          |
+| 6     | `+` `-`                  | left          |
+| 7     | `*` `/` `%`              | left          |
+| 8     | unary `-` `!`            | prefix        |
+| 9     | call `f(x)`, index `a[i]`, field `s.f` | left |
+| 10    | literals, `(expr)`, if-expressions, array/struct literals | primary |
+
+If-expressions: `if cond { a } else { b }` used as a value; both branches must
+have the same type.
+
+---
+
+## 8. Functions and closures
+
+- Functions are first-class values; nested `fn` expressions create closures.
+- Closures capture free variables **by reference** using Lua-style
+  open/closed upvalues.
+- All functions are checked for arity and argument types at the call site.
+- `main()` is the program entry point.
+- Recursion (including mutual recursion) is supported.
+- Builtins in v1: `print(x)`, `len(x)`, `gc.collect()`.
+
+---
+
+## 9. Error model
+
+### 9.1 Compile-time errors (lexing, parsing, type checking)
+
+Format:
+
+```
+error[MQ1xxx]: message
+  --> file.muiq:LINE:COL
+  |  LINE | source line
+  |        ^^^^ hint
+```
+
+### 9.2 Error code scheme
+
+| Range     | Component | Examples |
+|-----------|-----------|----------|
+| `MQ1000–MQ1099` | Lexer     | `MQ1001` illegal character, `MQ1002` unterminated string, `MQ1003` malformed number, `MQ1004` unterminated block comment |
+| `MQ2000–MQ2099` | Parser    | `MQ2001` unexpected token, `MQ2002` expected expression, `MQ2003` unterminated block |
+| `MQ3000–MQ3099` | Type checker | `MQ3001` undefined variable, `MQ3002` duplicate declaration, `MQ3003` type mismatch, `MQ3004` arity mismatch, `MQ3005` condition not bool |
+| `MQ4000–MQ4099` | Compiler (internal) | `MQ4001` missing declaration |
+| `MQ5000–MQ5099` | Runtime   | `MQ5001` division by zero, `MQ5002` index out of bounds, `MQ5003` nil dereference, `MQ5004` wrong argument count, `MQ5005` stack overflow |
+
+Runtime errors print a stack trace (function name + line chain) and exit with
+status 70.
+
+### 9.3 Exit codes
+
+`0` success, `1` compile error, `70` runtime error (panic + unwind).
+
+---
+
+## 10. Feature matrix: v1 vs v2
+
+| Feature                    | v1 | v2 |
+|----------------------------|----|----|
+| int/float/bool/str/array   | ✅ |    |
+| structs (nominal)          | ✅ |    |
+| static types + inference   | ✅ |    |
+| closures / upvalues        | ✅ |    |
+| for-in over ranges/arrays  | ✅ |    |
+| mark-sweep GC              | ✅ |    |
+| REPL, CLI, disassembler    | ✅ |    |
+| generics                   | ❌ | ✅ |
+| modules / imports          | ❌ | ✅ |
+| concurrency                | ❌ | ✅ |
+| Unicode identifiers        | ❌ | ✅ |
+| string methods / maps      | ❌ | ✅ |
+| generational GC            | ❌ | ✅ |
+| WebAssembly playground     | ❌ | ✅ |
+
+---
+
+## 11. Reference implementation
+
+The reference implementation is `muiq` (this repository), written in Go:
+hand-written lexer → Pratt parser → bidirectional type checker →
+single-pass bytecode compiler → stack-based VM with its own mark-sweep GC.
+`muiq disasm` dumps bytecode; `muiq check` type-checks without running.

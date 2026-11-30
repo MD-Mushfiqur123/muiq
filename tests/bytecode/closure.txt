@@ -1,0 +1,37 @@
+fn outer() -> int {
+    let x = 1
+    let f = fn() -> int { return x }
+    return f()
+}
+fn main() { print(outer()) }
+---
+== function <script> (arity 0, locals 1, upvals 0) ==
+0000  MAKE_CLOSURE         0  fn outer
+== function outer (arity 0, locals 3, upvals 0) ==
+0000  PUSH_CONST           0  int 1
+0003  MAKE_CLOSURE         1  fn <anonymous>
+      | upvalue(local 1)
+== function <anonymous> (arity 0, locals 1, upvals 0) ==
+0000  GET_UPVALUE          0
+0002  RETURN          
+0003  NIL             
+0004  RETURN          
+0006  LOAD_LOCAL           2
+0008  CALL                 0
+0010  RETURN          
+0011  NIL             
+0012  RETURN          
+0003  STORE_GLOBAL         0
+0006  POP             
+0007  MAKE_CLOSURE         1  fn main
+== function main (arity 0, locals 1, upvals 0) ==
+0000  LOAD_GLOBAL          0
+0003  CALL                 0
+0005  PRINT           
+0006  POP             
+0007  NIL             
+0008  RETURN          
+0010  STORE_GLOBAL         1
+0013  POP             
+0014  NIL             
+0015  RETURN          

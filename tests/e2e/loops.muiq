@@ -1,0 +1,12 @@
+fn main() {
+    let total = 0
+    for i in 1..10 {
+        total = total + i
+    }
+    print(total)
+    let i = 0
+    while i < 3 {
+        print("tick")
+        i = i + 1
+    }
+}

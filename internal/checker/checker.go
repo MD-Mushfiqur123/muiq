@@ -1,0 +1,1031 @@
+package checker
+
+import (
+	"fmt"
+
+	"github.com/mycreation-art/muiq/internal/ast"
+	"github.com/mycreation-art/muiq/internal/lexer"
+)
+
+type Type interface{ String() string }
+
+type Prim int
+
+const (
+	TInt Prim = iota
+	TFloat
+	TBool
+	TStr
+	TVoid
+	TNil
+)
+
+var primNames = [...]string{"int", "float", "bool", "str", "void", "nil"}
+
+func (p Prim) String() string { return primNames[p] }
+
+type ArrayType struct{ Elem Type }
+
+func (a ArrayType) String() string { return a.Elem.String() + "[]" }
+
+type StructType struct {
+	Name   string
+	Names  []string
+	Fields map[string]Type
+	Pos    ast.Pos
+}
+
+func (s *StructType) String() string { return s.Name }
+
+type FuncType struct {
+	Params []Type
+	Ret    Type
+}
+
+func (f FuncType) String() string {
+	s := "fn("
+	for i, p := range f.Params {
+		if i > 0 {
+			s += ", "
+		}
+		if p == nil {
+			s += "?"
+			continue
+		}
+		s += p.String()
+	}
+	s += ")"
+	if f.Ret != nil {
+		s += " -> " + f.Ret.String()
+	}
+	return s
+}
+
+type gcBuiltin struct{}
+
+func (gcBuiltin) String() string { return "gc" }
+
+var GcType Type = gcBuiltin{}
+
+const (
+	CodeUndefined     = 3001
+	CodeDuplicate     = 3002
+	CodeTypeMismatch  = 3003
+	CodeArityMismatch = 3004
+	CodeCondition     = 3005
+	CodeReturnOutside = 3006
+	CodeNotCallable   = 3007
+)
+
+type scope struct {
+	vars   map[string]Type
+	seeded map[string]bool
+	parent *scope
+}
+
+func newScope(parent *scope) *scope {
+	return &scope{vars: map[string]Type{}, seeded: map[string]bool{}, parent: parent}
+}
+
+func (s *scope) declareSeeded(name string, t Type) {
+	s.vars[name] = t
+	s.seeded[name] = true
+}
+
+func (s *scope) unseed(name string) bool {
+	if s.seeded[name] {
+		delete(s.seeded, name)
+		return true
+	}
+	return false
+}
+
+func (s *scope) declare(name string, t Type) bool {
+	if _, ok := s.vars[name]; ok {
+		return false
+	}
+	s.vars[name] = t
+	return true
+}
+
+func (s *scope) lookup(name string) (Type, bool) {
+	for sc := s; sc != nil; sc = sc.parent {
+		if t, ok := sc.vars[name]; ok {
+			return t, true
+		}
+	}
+	return nil, false
+}
+
+type Checker struct {
+	structs       map[string]*StructType
+	fns           map[string]*FuncType
+	fnDecls       map[string]*ast.FnDecl
+	scopes        *scope
+	topVars       map[string]Type
+	checkedBodies map[string]bool
+	fnRet         Type
+	inFn          bool
+	errs          []lexer.Error
+}
+
+func New() *Checker {
+	return &Checker{
+		structs:       map[string]*StructType{},
+		fns:           map[string]*FuncType{},
+		fnDecls:       map[string]*ast.FnDecl{},
+		scopes:        newScope(nil),
+		topVars:       map[string]Type{},
+		checkedBodies: map[string]bool{},
+	}
+}
+
+func (c *Checker) Inherit(prev *Checker) {
+	for k, v := range prev.fns {
+		if _, ok := c.fns[k]; !ok {
+			c.fns[k] = v
+			c.fnDecls[k] = prev.fnDecls[k]
+			c.checkedBodies[k] = true
+		}
+	}
+	for k, v := range prev.structs {
+		if _, ok := c.structs[k]; !ok {
+			c.structs[k] = v
+		}
+	}
+	for k, v := range prev.topVars {
+		if _, ok := c.topVars[k]; !ok {
+			c.topVars[k] = v
+		}
+	}
+}
+
+func (c *Checker) Errors() []lexer.Error { return c.errs }
+
+func (c *Checker) Structs() map[string]*StructType { return c.structs }
+
+func (c *Checker) Fns() map[string]*FuncType { return c.fns }
+
+func (c *Checker) HasFunction(name string) bool {
+	_, ok := c.fns[name]
+	return ok
+}
+
+func (c *Checker) errorAt(code int, msg string, pos ast.Pos) {
+	for _, e := range c.errs {
+		if e.Line == pos.Line && e.Col == pos.Col && e.Code == code {
+			return
+		}
+	}
+	if len(c.errs) >= 30 {
+		return
+	}
+	c.errs = append(c.errs, lexer.Error{Code: code, Msg: msg, Line: pos.Line, Col: pos.Col})
+}
+
+func lev(a, b string) int {
+	la, lb := len(a), len(b)
+	d := make([][]int, la+1)
+	for i := range d {
+		d[i] = make([]int, lb+1)
+		d[i][0] = i
+	}
+	for j := 0; j <= lb; j++ {
+		d[0][j] = j
+	}
+	for i := 1; i <= la; i++ {
+		for j := 1; j <= lb; j++ {
+			cost := 1
+			if a[i-1] == b[j-1] {
+				cost = 0
+			}
+			m := d[i-1][j] + 1
+			if d[i][j-1]+1 < m {
+				m = d[i][j-1] + 1
+			}
+			if d[i-1][j-1]+cost < m {
+				m = d[i-1][j-1] + cost
+			}
+			d[i][j] = m
+		}
+	}
+	return d[la][lb]
+}
+
+func (c *Checker) suggest(name string, known map[string]bool) string {
+	best, bestD := "", 3
+	for k := range known {
+		if k == name {
+			continue
+		}
+		if d := lev(name, k); d < bestD {
+			best, bestD = k, d
+		}
+	}
+	if best == "" {
+		return ""
+	}
+	return fmt.Sprintf(" (did you mean '%s'?)", best)
+}
+
+func (c *Checker) Check(prog *ast.Program) {
+	c.scopes = newScope(nil)
+	for name, t := range c.topVars {
+		c.scopes.declareSeeded(name, t)
+	}
+	for _, d := range prog.Decls {
+		switch st := d.(type) {
+		case *ast.StructDecl:
+			c.registerStruct(st)
+		case *ast.FnDecl:
+			c.registerFn(st)
+		}
+	}
+	for _, d := range prog.Decls {
+		switch d.(type) {
+		case *ast.StructDecl, *ast.FnDecl:
+			continue
+		}
+		c.checkStmt(d)
+	}
+	for name, ft := range c.fns {
+		if c.checkedBodies[name] {
+			continue
+		}
+		fn := c.fnDecls[name]
+		if fn == nil {
+			continue
+		}
+		c.fnRet = ft.Ret
+		c.inFn = true
+		c.scopes = newScope(nil)
+		for i, p := range fn.Params {
+			pt := ft.Params[i]
+			c.scopes.declare(p.Name, pt)
+		}
+		c.checkBlockBody(fn.Body)
+		c.checkedBodies[name] = true
+		c.scopes = newScope(nil)
+		c.inFn = false
+	}
+}
+
+func (c *Checker) registerStruct(st *ast.StructDecl) {
+	pos := st.NamePos
+	if _, ok := c.structs[st.Name]; ok {
+		c.errorAt(CodeDuplicate, "duplicate declaration of struct '"+st.Name+"'", pos)
+		return
+	}
+	s := &StructType{Name: st.Name, Fields: map[string]Type{}, Pos: pos}
+	c.structs[st.Name] = s
+	for _, f := range st.Fields {
+		ft := c.resolveType(f.Type)
+		if _, dup := s.Fields[f.Name]; dup {
+			c.errorAt(CodeDuplicate, "duplicate field '"+f.Name+"' in struct '"+st.Name+"'", f.Pos)
+			continue
+		}
+		s.Names = append(s.Names, f.Name)
+		s.Fields[f.Name] = ft
+	}
+}
+
+func (c *Checker) registerFn(st *ast.FnDecl) {
+	if _, ok := c.fns[st.Name]; ok {
+		c.errorAt(CodeDuplicate, "duplicate declaration of function '"+st.Name+"'", st.NamePos)
+		return
+	}
+	var params []Type
+	for _, p := range st.Params {
+		params = append(params, c.resolveType(p.Type))
+	}
+	var ret Type = TVoid
+	if st.Ret != nil {
+		ret = c.resolveType(st.Ret)
+	}
+	c.fns[st.Name] = &FuncType{Params: params, Ret: ret}
+	c.fnDecls[st.Name] = st
+}
+
+func (c *Checker) resolveType(t *ast.TypeAnn) Type {
+	if t == nil {
+		return TVoid
+	}
+	switch t.Kind {
+	case ast.TypeArray:
+		return ArrayType{Elem: c.resolveType(t.Elem)}
+	case ast.TypeFunc:
+		var params []Type
+		for _, p := range t.Params {
+			params = append(params, c.resolveType(p))
+		}
+		var ret Type = TVoid
+		if t.Ret != nil {
+			ret = c.resolveType(t.Ret)
+		}
+		return FuncType{Params: params, Ret: ret}
+	default:
+		switch t.Name {
+		case "int":
+			return TInt
+		case "float":
+			return TFloat
+		case "bool":
+			return TBool
+		case "str":
+			return TStr
+		case "void":
+			return TVoid
+		case "nil":
+			return TNil
+		}
+		if s, ok := c.structs[t.Name]; ok {
+			return s
+		}
+		c.errorAt(CodeUndefined, "unknown type '"+t.Name+"'"+c.suggest(t.Name, c.knownTypeNames()), t.Pos)
+		return TVoid
+	}
+}
+
+func (c *Checker) knownTypeNames() map[string]bool {
+	m := map[string]bool{"int": true, "float": true, "bool": true, "str": true, "void": true, "nil": true}
+	for k := range c.structs {
+		m[k] = true
+	}
+	return m
+}
+
+func (c *Checker) knownNames() map[string]bool {
+	m := map[string]bool{"print": true, "len": true, "gc": true}
+	for k := range c.fns {
+		m[k] = true
+	}
+	for k := range c.structs {
+		m[k] = true
+	}
+	for sc := c.scopes; sc != nil; sc = sc.parent {
+		for k := range sc.vars {
+			m[k] = true
+		}
+	}
+	return m
+}
+
+func (c *Checker) checkStmt(s ast.Stmt) {
+	switch st := s.(type) {
+	case *ast.LetStmt:
+		c.checkLet(st)
+	case *ast.ExprStmt:
+		c.checkExpr(st.X, nil)
+	case *ast.IfStmt:
+		c.checkCond(st.Cond)
+		c.checkBlockBody(st.Then)
+		for _, ei := range st.ElseIfs {
+			c.checkCond(ei.Cond)
+			c.checkBlockBody(ei.Then)
+		}
+		if st.Else != nil {
+			c.checkBlockBody(st.Else)
+		}
+	case *ast.WhileStmt:
+		c.checkCond(st.Cond)
+		c.checkBlockBody(st.Body)
+	case *ast.ForStmt:
+		c.scopes = newScope(c.scopes)
+		defer func() { c.scopes = c.scopes.parent }()
+		if st.IsRange {
+			c.checkExpr(st.From, nil)
+			c.checkExpr(st.To, nil)
+			if !isNumeric(typeOf(st.From)) || !isNumeric(typeOf(st.To)) {
+				c.errorAt(CodeTypeMismatch, "range bounds must be numeric", st.From.Position())
+			}
+			c.scopes.declare(st.Var, TInt)
+		} else {
+			it := c.checkExpr(st.Iterable, nil)
+			arr, ok := it.(ArrayType)
+			if !ok {
+				c.errorAt(CodeTypeMismatch, "for-in expects an array, got '"+it.String()+"'", st.Iterable.Position())
+				c.scopes.declare(st.Var, TVoid)
+			} else {
+				c.scopes.declare(st.Var, arr.Elem)
+			}
+		}
+		c.checkBlockBody(st.Body)
+	case *ast.ReturnStmt:
+		if !c.inFn {
+			c.errorAt(CodeReturnOutside, "return outside of function", st.RetPos)
+			return
+		}
+		if st.HasValue {
+			vt := c.checkExpr(st.Value, nil)
+			if !typesCompatible(c.fnRet, vt, false) {
+				c.errorAt(CodeTypeMismatch, "return type mismatch: expected '"+c.fnRet.String()+"', got '"+vt.String()+"'", st.Value.Position())
+			}
+		} else if c.fnRet != nil && c.fnRet != TVoid {
+			c.errorAt(CodeTypeMismatch, "missing return value: expected '"+c.fnRet.String()+"'", st.RetPos)
+		}
+	case *ast.FnDecl:
+		ft := c.currentFnType(st.Name)
+		c.scopes = newScope(c.scopes)
+		c.scopes.declare(st.Name, ft)
+		prevScopes, prevRet, prevIn := c.scopes, c.fnRet, c.inFn
+		c.scopes = newScope(nil)
+		for i, p := range st.Params {
+			c.scopes.declare(p.Name, ft.Params[i])
+		}
+		c.fnRet, c.inFn = ft.Ret, true
+		c.checkBlockBody(st.Body)
+		c.scopes, c.fnRet, c.inFn = prevScopes, prevRet, prevIn
+	case *ast.Block:
+		c.scopes = newScope(c.scopes)
+		for _, s2 := range st.Stmts {
+			c.checkStmt(s2)
+		}
+		c.scopes = c.scopes.parent
+	case *ast.StructDecl:
+	}
+}
+
+func (c *Checker) currentFnType(name string) *FuncType {
+	if t, ok := c.scopes.lookup(name); ok {
+		if ft, ok := t.(*FuncType); ok {
+			return ft
+		}
+	}
+	return &FuncType{Ret: TVoid}
+}
+
+func (c *Checker) checkLet(st *ast.LetStmt) {
+	var vt Type
+	if st.Type != nil {
+		vt = c.resolveType(st.Type)
+		vt2 := c.checkExpr(st.Value, &vt)
+		if !typesCompatible(vt, vt2, false) {
+			c.errorAt(CodeTypeMismatch, "cannot assign '"+vt2.String()+"' to '"+vt.String()+"' in let of '"+st.Name+"'", st.Value.Position())
+		}
+	} else {
+		vt = c.checkExpr(st.Value, nil)
+	}
+	if !c.scopes.declare(st.Name, vt) {
+		if !c.scopes.unseed(st.Name) {
+			c.errorAt(CodeDuplicate, "duplicate declaration of '"+st.Name+"' in same scope", st.NamePos)
+			return
+		}
+		c.scopes.vars[st.Name] = vt
+	}
+	if c.scopes.parent == nil {
+		c.topVars[st.Name] = vt
+	}
+}
+
+func (c *Checker) checkCond(e ast.Expr) {
+	t := c.checkExpr(e, nil)
+	if t != TBool {
+		c.errorAt(CodeCondition, "condition must be bool, got '"+t.String()+"'", e.Position())
+	}
+}
+
+func (c *Checker) checkBlockBody(b *ast.Block) {
+	c.scopes = newScope(c.scopes)
+	for _, s := range b.Stmts {
+		c.checkStmt(s)
+	}
+	c.scopes = c.scopes.parent
+}
+
+func typeOf(e ast.Expr) Type {
+	switch x := e.(type) {
+	case *ast.IntLit:
+		return TInt
+	case *ast.FloatLit:
+		return TFloat
+	case *ast.StrLit:
+		return TStr
+	case *ast.BoolLit:
+		return TBool
+	case *ast.NilLit:
+		return TNil
+	default:
+		_ = x
+		return nil
+	}
+}
+
+func isNumeric(t Type) bool {
+	return t == TInt || t == TFloat
+}
+
+func typesCompatible(want, got Type, allowWiden bool) bool {
+	if want == nil || got == nil {
+		return true
+	}
+	if sameType(want, got) {
+		return true
+	}
+	if aw, ok := want.(ArrayType); ok {
+		ag, ok := got.(ArrayType)
+		return ok && typesCompatible(aw.Elem, ag.Elem, allowWiden)
+	}
+	if fw, ok := funcTypeOf(want); ok {
+		fg, ok := funcTypeOf(got)
+		if !ok || len(fw.Params) != len(fg.Params) {
+			return false
+		}
+		for i := range fw.Params {
+			if !typesCompatible(fw.Params[i], fg.Params[i], false) {
+				return false
+			}
+		}
+		return typesCompatible(fw.Ret, fg.Ret, allowWiden)
+	}
+	if allowWiden && want == TFloat && got == TInt {
+		return true
+	}
+	if want == TNil || got == TNil {
+		return true
+	}
+	return false
+}
+
+func funcTypeOf(t Type) (*FuncType, bool) {
+	switch ft := t.(type) {
+	case *FuncType:
+		return ft, true
+	case FuncType:
+		return &ft, true
+	}
+	return nil, false
+}
+
+func funcTypeEqual(a, b *FuncType) bool {
+	if len(a.Params) != len(b.Params) {
+		return false
+	}
+	for i := range a.Params {
+		if !typesCompatible(a.Params[i], b.Params[i], false) {
+			return false
+		}
+	}
+	return typesCompatible(a.Ret, b.Ret, false)
+}
+
+func sameType(a, b Type) bool {
+	if af, ok := funcTypeOf(a); ok {
+		bf, ok := funcTypeOf(b)
+		return ok && funcTypeEqual(af, bf)
+	}
+	if af, ok := a.(ArrayType); ok {
+		bg, ok := b.(ArrayType)
+		return ok && sameType(af.Elem, bg.Elem)
+	}
+	return a == b
+}
+
+func (c *Checker) checkExpr(e ast.Expr, expected *Type) Type {
+	switch ex := e.(type) {
+	case *ast.IntLit:
+		c.matchExpected(expected, TInt, ex.LitPos)
+		return TInt
+	case *ast.FloatLit:
+		c.matchExpected(expected, TFloat, ex.LitPos)
+		return TFloat
+	case *ast.StrLit:
+		c.matchExpected(expected, TStr, ex.LitPos)
+		return TStr
+	case *ast.BoolLit:
+		c.matchExpected(expected, TBool, ex.LitPos)
+		return TBool
+	case *ast.NilLit:
+		if expected != nil {
+			return *expected
+		}
+		return TNil
+	case *ast.Ident:
+		t := c.lookupIdent(ex.Name)
+		if t == nil {
+			c.errorAt(CodeUndefined, "undefined variable '"+ex.Name+"'"+c.suggest(ex.Name, c.knownNames()), ex.IdPos)
+			return TVoid
+		}
+		c.matchExpected(expected, t, ex.IdPos)
+		return t
+	case *ast.Binary:
+		return c.checkBinary(ex)
+	case *ast.Unary:
+		t := c.checkExpr(ex.X, nil)
+		switch ex.Op {
+		case "-":
+			if !isNumeric(t) {
+				c.errorAt(CodeTypeMismatch, "unary '-' expects a number, got '"+t.String()+"'", ex.OpPos)
+			}
+			c.matchExpected(expected, t, ex.OpPos)
+			return t
+		case "!":
+			if t != TBool {
+				c.errorAt(CodeTypeMismatch, "unary '!' expects bool, got '"+t.String()+"'", ex.OpPos)
+			}
+			c.matchExpected(expected, TBool, ex.OpPos)
+			return TBool
+		}
+		return TVoid
+	case *ast.Assign:
+		return c.checkAssign(ex)
+	case *ast.Call:
+		return c.checkCall(ex)
+	case *ast.Index:
+		xt := c.checkExpr(ex.X, nil)
+		it := c.checkExpr(ex.Index, nil)
+		if it != TInt {
+			c.errorAt(CodeTypeMismatch, "array index must be int, got '"+it.String()+"'", ex.Index.Position())
+		}
+		switch a := xt.(type) {
+		case ArrayType:
+			c.matchExpected(expected, a.Elem, ex.Pos)
+			return a.Elem
+		default:
+			if xt == TStr {
+				c.matchExpected(expected, TStr, ex.Pos)
+				return TStr
+			}
+			c.errorAt(CodeTypeMismatch, "cannot index into '"+xt.String()+"'", ex.Pos)
+			return TVoid
+		}
+	case *ast.Field:
+		return c.checkField(ex)
+	case *ast.IfExpr:
+		c.checkCond(ex.Cond)
+		thenT := c.checkBlockValue(ex.Then)
+		elseT := c.checkBlockValue(ex.Else)
+		if !typesCompatible(thenT, elseT, true) {
+			c.errorAt(CodeTypeMismatch, "if-expression branches differ: '"+thenT.String()+"' vs '"+elseT.String()+"'", ex.IfPos)
+		}
+		result := thenT
+		if expected != nil && typesCompatible(*expected, thenT, true) {
+			result = *expected
+		}
+		c.matchExpected(expected, result, ex.IfPos)
+		return result
+	case *ast.ArrayLit:
+		var elem Type
+		for _, el := range ex.Elems {
+			et := c.checkExpr(el, nil)
+			if elem == nil {
+				elem = et
+				continue
+			}
+			if !typesCompatible(elem, et, true) {
+				c.errorAt(CodeTypeMismatch, "array elements differ: '"+elem.String()+"' vs '"+et.String()+"'", el.Position())
+			}
+			if elem == TInt && et == TFloat {
+				elem = TFloat
+			}
+		}
+		if elem == nil {
+			if expected != nil {
+				if arr, ok := (*expected).(ArrayType); ok {
+					elem = arr.Elem
+					return *expected
+				}
+			}
+			elem = TNil
+		}
+		arr := ArrayType{Elem: elem}
+		c.matchExpected(expected, arr, ex.Pos)
+		return arr
+	case *ast.StructLit:
+		return c.checkStructLit(ex)
+	case *ast.FnExpr:
+		return c.checkFnExpr(ex)
+	}
+	return TVoid
+}
+
+func (c *Checker) matchExpected(expected *Type, got Type, pos ast.Pos) {
+	if expected == nil {
+		return
+	}
+	if !typesCompatible(*expected, got, true) {
+		c.errorAt(CodeTypeMismatch, "type mismatch: expected '"+(*expected).String()+"', got '"+got.String()+"'", pos)
+	}
+}
+
+func (c *Checker) checkBinary(ex *ast.Binary) Type {
+	lt := c.checkExpr(ex.L, nil)
+	rt := c.checkExpr(ex.R, nil)
+	return c.binaryResult(ex, lt, rt)
+}
+
+func (c *Checker) binaryResult(ex *ast.Binary, lt, rt Type) Type {
+	switch ex.Op {
+	case "&&", "||":
+		if lt != TBool || rt != TBool {
+			if lt != TBool {
+				c.errorAt(CodeTypeMismatch, "'"+ex.Op+"' expects bool, got '"+lt.String()+"'", ex.L.Position())
+			}
+			if rt != TBool {
+				c.errorAt(CodeTypeMismatch, "'"+ex.Op+"' expects bool, got '"+rt.String()+"'", ex.R.Position())
+			}
+		}
+		return TBool
+	case "==", "!=":
+		if !typesCompatible(lt, rt, true) {
+			c.errorAt(CodeTypeMismatch, "cannot compare '"+lt.String()+"' with '"+rt.String()+"'", ex.OpPos)
+		}
+		return TBool
+	case "<", "<=", ">", ">=":
+		if !isNumeric(lt) || !isNumeric(rt) {
+			c.errorAt(CodeTypeMismatch, "comparison expects numbers, got '"+lt.String()+"' and '"+rt.String()+"'", ex.OpPos)
+			return TBool
+		}
+		return TBool
+	case "+":
+		if lt == TStr && rt == TStr {
+			return TStr
+		}
+		return c.arithResult(ex, lt, rt)
+	case "-", "*", "/", "%":
+		return c.arithResult(ex, lt, rt)
+	}
+	return TVoid
+}
+
+func (c *Checker) arithResult(ex *ast.Binary, lt, rt Type) Type {
+	if !isNumeric(lt) {
+		c.errorAt(CodeTypeMismatch, "'"+ex.Op+"' expects numbers, got '"+lt.String()+"'", ex.L.Position())
+		return TVoid
+	}
+	if !isNumeric(rt) {
+		c.errorAt(CodeTypeMismatch, "'"+ex.Op+"' expects numbers, got '"+rt.String()+"'", ex.R.Position())
+		return TVoid
+	}
+	if lt == TFloat || rt == TFloat {
+		return TFloat
+	}
+	return TInt
+}
+
+func (c *Checker) checkAssign(ex *ast.Assign) Type {
+	tt := c.checkExpr(ex.Target, nil)
+	vt := c.checkExpr(ex.Value, nil)
+	switch ex.Op {
+	case "=":
+		if !typesCompatible(tt, vt, false) {
+			c.errorAt(CodeTypeMismatch, "cannot assign '"+vt.String()+"' to '"+tt.String()+"'", ex.OpPos)
+		}
+	case "+=":
+		if tt == TStr && vt == TStr {
+			break
+		}
+		fallthrough
+	default:
+		if !isNumeric(tt) || !isNumeric(vt) {
+			c.errorAt(CodeTypeMismatch, "'"+ex.Op+"' expects numeric operands, got '"+tt.String()+"' and '"+vt.String()+"'", ex.OpPos)
+		}
+	}
+	return tt
+}
+
+func (c *Checker) checkCall(ex *ast.Call) Type {
+	if id, ok := ex.Callee.(*ast.Ident); ok && id.Name == "print" {
+		if len(ex.Args) != 1 {
+			c.errorAt(CodeArityMismatch, "print expects 1 argument, got "+fmt.Sprint(len(ex.Args)), ex.LParen)
+		} else {
+			c.checkExpr(ex.Args[0], nil)
+		}
+		return TVoid
+	}
+	if id, ok := ex.Callee.(*ast.Ident); ok && id.Name == "len" {
+		if len(ex.Args) != 1 {
+			c.errorAt(CodeArityMismatch, "len expects 1 argument, got "+fmt.Sprint(len(ex.Args)), ex.LParen)
+			return TInt
+		}
+		t := c.checkExpr(ex.Args[0], nil)
+		switch t.(type) {
+		case ArrayType:
+		case Prim:
+			if t != TStr {
+				c.errorAt(CodeTypeMismatch, "len expects an array or str, got '"+t.String()+"'", ex.Args[0].Position())
+			}
+		default:
+			c.errorAt(CodeTypeMismatch, "len expects an array or str, got '"+t.String()+"'", ex.Args[0].Position())
+		}
+		return TInt
+	}
+	if id, ok := ex.Callee.(*ast.Ident); ok {
+		if _, isStruct := c.structs[id.Name]; isStruct {
+			c.errorAt(CodeTypeMismatch, "cannot call struct '"+id.Name+"' directly", ex.LParen)
+			for _, a := range ex.Args {
+				c.checkExpr(a, nil)
+			}
+			return TVoid
+		}
+	}
+	ct := c.checkExpr(ex.Callee, nil)
+	ft, ok := ct.(FuncType)
+	if !ok {
+		c.errorAt(CodeNotCallable, "'"+ct.String()+"' is not a function", ex.LParen)
+		for _, a := range ex.Args {
+			c.checkExpr(a, nil)
+		}
+		return TVoid
+	}
+	if len(ft.Params) != len(ex.Args) {
+		c.errorAt(CodeArityMismatch, "function expects "+fmt.Sprint(len(ft.Params))+" argument(s), got "+fmt.Sprint(len(ex.Args)), ex.LParen)
+	}
+	for i, a := range ex.Args {
+		var want *Type
+		if i < len(ft.Params) && ft.Params[i] != nil {
+			w := ft.Params[i]
+			want = &w
+		}
+		c.checkExpr(a, want)
+	}
+	return ft.Ret
+}
+
+func (c *Checker) lookupIdent(name string) Type {
+	if t, ok := c.scopes.lookup(name); ok {
+		return t
+	}
+	if t, ok := c.topVars[name]; ok {
+		return t
+	}
+	if ft, ok := c.fns[name]; ok {
+		return *ft
+	}
+	switch name {
+	case "print":
+		return FuncType{Params: []Type{nil}, Ret: TVoid}
+	case "len":
+		return FuncType{Params: []Type{nil}, Ret: TInt}
+	case "gc":
+		return GcType
+	}
+	return nil
+}
+
+func (c *Checker) checkField(ex *ast.Field) Type {
+	xt := c.checkExpr(ex.X, nil)
+	if xt == GcType {
+		if ex.Name == "collect" {
+			return FuncType{Ret: TInt}
+		}
+		c.errorAt(CodeUndefined, "unknown gc builtin 'gc."+ex.Name+"'", ex.Pos)
+		return TVoid
+	}
+	st, ok := xt.(*StructType)
+	if !ok {
+		c.errorAt(CodeTypeMismatch, "cannot access field '"+ex.Name+"' on '"+xt.String()+"'", ex.Pos)
+		return TVoid
+	}
+	ft, ok := st.Fields[ex.Name]
+	if !ok {
+		fields := map[string]bool{}
+		for k := range st.Fields {
+			fields[k] = true
+		}
+		c.errorAt(CodeUndefined, "struct '"+st.Name+"' has no field '"+ex.Name+"'"+c.suggest(ex.Name, fields), ex.Pos)
+		return TVoid
+	}
+	return ft
+}
+
+func (c *Checker) checkBlockValue(b *ast.Block) Type {
+	if b == nil {
+		return TVoid
+	}
+	c.scopes = newScope(c.scopes)
+	defer func() { c.scopes = c.scopes.parent }()
+	var last Type = TVoid
+	for _, s := range b.Stmts {
+		if es, ok := s.(*ast.ExprStmt); ok {
+			last = c.checkExpr(es.X, nil)
+		} else {
+			c.checkStmt(s)
+		}
+	}
+	return last
+}
+
+func (c *Checker) checkStructLit(ex *ast.StructLit) Type {
+	st, ok := c.structs[ex.Name]
+	if !ok {
+		c.errorAt(CodeUndefined, "unknown struct '"+ex.Name+"'"+c.suggest(ex.Name, c.knownTypeNames()), ex.Pos)
+		for _, f := range ex.Fields {
+			c.checkExpr(f.Value, nil)
+		}
+		return TVoid
+	}
+	given := map[string]bool{}
+	for _, f := range ex.Fields {
+		ft, ok := st.Fields[f.Name]
+		if !ok {
+			fields := map[string]bool{}
+			for k := range st.Fields {
+				fields[k] = true
+			}
+			c.errorAt(CodeUndefined, "struct '"+st.Name+"' has no field '"+f.Name+"'"+c.suggest(f.Name, fields), f.Pos)
+			c.checkExpr(f.Value, nil)
+			continue
+		}
+		if given[f.Name] {
+			c.errorAt(CodeDuplicate, "duplicate field '"+f.Name+"' in struct literal", f.Pos)
+		}
+		given[f.Name] = true
+		w := ft
+		c.checkExpr(f.Value, &w)
+	}
+	for _, n := range st.Names {
+		if !given[n] {
+			c.errorAt(CodeUndefined, "missing field '"+n+"' in struct literal '"+st.Name+"'", ex.Pos)
+		}
+	}
+	return st
+}
+
+func (c *Checker) checkFnExpr(ex *ast.FnExpr) Type {
+	var params []Type
+	for _, p := range ex.Params {
+		if p.Type == nil {
+			c.errorAt(CodeTypeMismatch, "closure parameter '"+p.Name+"' needs a type annotation", p.Pos)
+			params = append(params, TVoid)
+			continue
+		}
+		params = append(params, c.resolveType(p.Type))
+	}
+	var ret Type = TVoid
+	if ex.Ret != nil {
+		ret = c.resolveType(ex.Ret)
+	} else {
+		ret = c.inferRetType(ex.Body)
+	}
+	c.scopes = newScope(c.scopes)
+	defer func() { c.scopes = c.scopes.parent }()
+	for i, p := range ex.Params {
+		c.scopes.declare(p.Name, params[i])
+	}
+	prevRet, prevIn := c.fnRet, c.inFn
+	c.fnRet, c.inFn = ret, true
+	c.checkBlockBody(ex.Body)
+	c.fnRet, c.inFn = prevRet, prevIn
+	return FuncType{Params: params, Ret: ret}
+}
+
+func (c *Checker) inferRetType(b *ast.Block) Type {
+	var ret Type
+	var found bool
+	var walk func(bl *ast.Block)
+	walk = func(bl *ast.Block) {
+		for _, s := range bl.Stmts {
+			switch st := s.(type) {
+			case *ast.ReturnStmt:
+				if st.HasValue {
+					t := c.inferExprType(st.Value)
+					if !found {
+						ret, found = t, true
+					} else if ret != t {
+						ret = TVoid
+					}
+				} else {
+					if !found {
+						ret, found = TVoid, true
+					}
+				}
+			case *ast.IfStmt:
+				walk(st.Then)
+				for _, ei := range st.ElseIfs {
+					walk(ei.Then)
+				}
+				if st.Else != nil {
+					walk(st.Else)
+				}
+			case *ast.WhileStmt:
+				walk(st.Body)
+			case *ast.Block:
+				walk(st)
+			}
+		}
+	}
+	walk(b)
+	if !found {
+		return TVoid
+	}
+	return ret
+}
+
+func (c *Checker) inferExprType(e ast.Expr) Type {
+	switch x := e.(type) {
+	case *ast.IntLit:
+		return TInt
+	case *ast.FloatLit:
+		return TFloat
+	case *ast.StrLit:
+		return TStr
+	case *ast.BoolLit:
+		return TBool
+	case *ast.NilLit:
+		return TNil
+	case *ast.Binary:
+		return c.inferExprType(x.L)
+	default:
+		return TVoid
+	}
+}
