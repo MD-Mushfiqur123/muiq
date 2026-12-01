@@ -31,13 +31,14 @@ const (
 )
 
 type TypeAnn struct {
-	Kind   TypeKind
-	Name   string
-	Elem   *TypeAnn
-	Key    *TypeAnn
-	Params []*TypeAnn
-	Ret    *TypeAnn
-	Pos    Pos
+	Kind     TypeKind
+	Name     string
+	Elem     *TypeAnn
+	Key      *TypeAnn
+	Params   []*TypeAnn
+	Ret      *TypeAnn
+	TypeArgs []*TypeAnn
+	Pos      Pos
 }
 
 func (t *TypeAnn) Position() Pos { return t.Pos }
@@ -62,7 +63,18 @@ func (t *TypeAnn) String() string {
 		}
 		return s
 	default:
-		return t.Name
+		s := t.Name
+		if len(t.TypeArgs) > 0 {
+			s += "["
+			for i, a := range t.TypeArgs {
+				if i > 0 {
+					s += ", "
+				}
+				s += a.String()
+			}
+			s += "]"
+		}
+		return s
 	}
 }
 
@@ -155,12 +167,13 @@ func (s *ReturnStmt) Position() Pos { return s.RetPos }
 func (s *ReturnStmt) stmtNode()     {}
 
 type FnDecl struct {
-	Name     string
-	NamePos  Pos
-	Receiver *Param
-	Params   []Param
-	Ret      *TypeAnn
-	Body     *Block
+	Name       string
+	NamePos    Pos
+	TypeParams []string
+	Receiver   *Param
+	Params     []Param
+	Ret        *TypeAnn
+	Body       *Block
 }
 
 func (s *FnDecl) Position() Pos { return s.NamePos }
@@ -173,9 +186,10 @@ type StructFieldDecl struct {
 }
 
 type StructDecl struct {
-	Name    string
-	NamePos Pos
-	Fields  []StructFieldDecl
+	Name       string
+	NamePos    Pos
+	TypeParams []string
+	Fields     []StructFieldDecl
 }
 
 func (s *StructDecl) Position() Pos { return s.NamePos }

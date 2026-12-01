@@ -451,7 +451,11 @@ func (c *Compiler) compileFnDecl(st *ast.FnDecl) {
 	idx := c.compileFunction(name, params, st.Ret, st.Body)
 	c.emitOp2(OP_MAKE_CLOSURE, idx, line)
 	if c.atTopLevel() && c.cur().scopeDepth == 0 {
-		gi := c.globalIndex(c.globalKey(name))
+		key := name
+		if st.Receiver == nil {
+			key = c.globalKey(name)
+		}
+		gi := c.globalIndex(key)
 		c.emitOp2(OP_STORE_GLOBAL, uint16(gi), line)
 		c.emit(OP_POP, line)
 	} else {

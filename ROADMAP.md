@@ -56,16 +56,26 @@ traits, stdlib, concurrency, formatter/LSP, package ecosystem.
 - Next (M4): with generics, `Result` becomes the library type
   `Result[T, E]` instead of a builtin with erased `any` payloads.
 
-### M4 — Generics
+### M4 — Generics (shipped)
 
-- Type parameters on functions, structs, and methods:
-  `fn max[T](a: T, b: T) -> T`, `type Pair[A, B] { first: A, second: B }`.
-- Monomorphized at compile time (fast, keeps the VM flat-Value model);
-  no runtime generics overhead.
-- `map[K]V` and `Result[T, E]` become library types instead of
-  compiler magic.
-- Removes the M2 v1 restrictions: cross-module method calls and
-  qualified type annotations.
+- ✅ Type parameters on functions and structs:
+  `fn max[T](a: T, b: T) -> T`, `struct Pair[A, B] { first: A, second: B }`.
+- ✅ Call-site inference via unification; conflicting bindings are
+  MQ3003 compile errors; explicit type arguments in any type position
+  (`let p: Pair[int, str] = ...`); generic struct literals infer from
+  field values or the expected type.
+- ✅ Removes the M2 v1 restrictions: cross-module method calls
+  (`p.sum()` on an imported struct) and qualified type annotations
+  (`let p: shapes.Point = ...`) now work.
+- ✅ Implementation note: generics are **type-erased and compiled
+  once**, not monomorphized per instantiation — the checker proves each
+  call-site instantiation safe via unification, and the flat 48-byte
+  `Value` model means one body serves every instantiation with zero
+  runtime overhead. Same guarantees, less compiler complexity.
+- ✅ `map[K, V]` is natively generic; `Result` stays a builtin with
+  erased `any` payloads.
+- Next (M5): generic enums so `Result[T, E]` becomes a library type;
+  methods on generic structs.
 
 ### M5 — Traits and dynamic dispatch
 
