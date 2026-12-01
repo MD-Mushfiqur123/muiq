@@ -1,0 +1,6 @@
+trait Area { fn area(self) -> float }
+struct Plain { x: int }
+fn render[T: Area](d: T) -> float { return d.area() }
+fn main() { print(render(Plain{x: 1})) }
+---
+MQ3003: struct 'Plain' does not implement trait 'Area': missing method 'area' (required by type parameter 'T') (4:25)

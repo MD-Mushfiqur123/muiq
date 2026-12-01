@@ -28,23 +28,26 @@ type variantInfo struct {
 }
 
 type Compiler struct {
-	stack    []*fnState
-	globals  map[string]int
-	structs  map[string][]string
-	methods  map[string]string
-	enums    map[string][]string
-	variants map[string]variantInfo
-	prefix   string
-	errs     []lexer.Error
+	stack       []*fnState
+	globals     map[string]int
+	structs     map[string][]string
+	methods     map[string]string
+	methodKeys  map[string]string
+	enums       map[string][]string
+	variants    map[string]variantInfo
+	prefix      string
+	dynCalls    map[*ast.Call]ast.DynCall
+	methodCalls map[*ast.Call]ast.MethodTarget
+	errs        []lexer.Error
 }
 
 func New() *Compiler {
 	c := &Compiler{
-		globals:  map[string]int{},
-		structs:  map[string][]string{},
-		methods:  map[string]string{},
-		enums:    map[string][]string{},
-		variants: map[string]variantInfo{},
+		globals:    map[string]int{},
+		structs:    map[string][]string{},
+		methodKeys: map[string]string{},
+		enums:      map[string][]string{},
+		variants:   map[string]variantInfo{},
 	}
 	c.enums["Result"] = []string{"Ok", "Err"}
 	c.variants["Ok"] = variantInfo{Enum: "Result", Tag: 0, Arity: 1}
@@ -62,6 +65,14 @@ func (c *Compiler) SetGlobals(existing map[string]int) {
 
 func (c *Compiler) SetPrefix(prefix string) { c.prefix = prefix }
 
+// SetDynCalls installs the checker's dynamic-dispatch call map: calls
+// on trait objects and trait-bound type parameters compile to runtime
+// method resolution instead of a static global load.
+func (c *Compiler) SetDynCalls(m map[*ast.Call]ast.DynCall) { c.dynCalls = m }
+
+// SetMethodCalls installs the checker's static method-call map.
+func (c *Compiler) SetMethodCalls(m map[*ast.Call]ast.MethodTarget) { c.methodCalls = m }
+
 func (c *Compiler) Structs() map[string][]string { return c.structs }
 
 func (c *Compiler) Enums() map[string][]string { return c.enums }
@@ -72,9 +83,9 @@ func (c *Compiler) Inherit(prev *Compiler) {
 			c.structs[k] = v
 		}
 	}
-	for k, v := range prev.methods {
-		if _, ok := c.methods[k]; !ok {
-			c.methods[k] = v
+	for k, v := range prev.methodKeys {
+		if _, ok := c.methodKeys[k]; !ok {
+			c.methodKeys[k] = v
 		}
 	}
 	for k, v := range prev.enums {
@@ -124,7 +135,7 @@ func (c *Compiler) collectDecls(prog *ast.Program) {
 		case *ast.FnDecl:
 			if st.Receiver != nil {
 				recvName := receiverTypeName(st.Receiver)
-				c.methods[st.Name] = c.globalKey(recvName + "." + st.Name)
+				c.methodKeys[recvName+"."+st.Name] = c.globalKey(recvName + "." + st.Name)
 			} else {
 				c.globalIndex(c.globalKey(st.Name))
 			}
@@ -134,6 +145,16 @@ func (c *Compiler) collectDecls(prog *ast.Program) {
 				names = append(names, f.Name)
 			}
 			c.structs[st.Name] = names
+		case *ast.TraitDecl:
+			for _, m := range st.Methods {
+				if m.Body != nil {
+					c.globalIndex(c.globalKey(st.Name + "." + m.Name))
+				}
+			}
+		case *ast.ImplDecl:
+			for _, m := range st.Methods {
+				c.methodKeys[st.Type+"."+m.Name] = c.globalKey(st.Type + "." + m.Name)
+			}
 		case *ast.EnumDecl:
 			key := c.globalKey(st.Name)
 			var names []string
@@ -317,9 +338,49 @@ func (c *Compiler) compileStmt(s ast.Stmt) {
 		c.compileFnDecl(st)
 	case *ast.StructDecl:
 	case *ast.EnumDecl:
+	case *ast.TraitDecl:
+		c.compileTraitDecl(st)
+	case *ast.ImplDecl:
+		c.compileImplDecl(st)
 	case *ast.Block:
 		c.compileBlock(st)
 	}
+}
+
+// compileTraitDecl compiles a trait's default methods. They are stored
+// as globals named `Trait.method` (the dynamic-dispatch fallback when
+// an impl does not override the default). Abstract methods compile to
+// nothing; conformance was checked before compilation.
+func (c *Compiler) compileTraitDecl(st *ast.TraitDecl) {
+	line := c.pos(st)
+	for _, m := range st.Methods {
+		if m.Body == nil {
+			continue
+		}
+		c.compileStoredMethod(c.globalKey(st.Name+"."+m.Name), st.Name, m, line)
+	}
+}
+
+// compileImplDecl compiles `impl Trait for Struct` methods as ordinary
+// struct methods (globals named `Struct.method`).
+func (c *Compiler) compileImplDecl(st *ast.ImplDecl) {
+	line := c.pos(st)
+	for _, m := range st.Methods {
+		c.compileStoredMethod(c.methodKeys[st.Type+"."+m.Name], st.Type, m, line)
+	}
+}
+
+// compileStoredMethod compiles a method with an auto `self` receiver
+// and stores it as a global named `Recv.method`. OP_DYN_METHOD resolves
+// calls at runtime from the receiver's concrete type (see vm.go).
+func (c *Compiler) compileStoredMethod(globalName string, recvName string, m *ast.FnDecl, line int) {
+	self := ast.Param{Name: "self", Type: &ast.TypeAnn{Kind: ast.TypeSimple, Name: recvName}, Pos: m.NamePos}
+	params := append([]ast.Param{self}, m.Params...)
+	idx := c.compileFunction(globalName, params, m.Ret, m.Body)
+	c.emitOp2(OP_MAKE_CLOSURE, idx, line)
+	gi := c.globalIndex(globalName)
+	c.emitOp2(OP_STORE_GLOBAL, uint16(gi), line)
+	c.emit(OP_POP, line)
 }
 
 func (c *Compiler) compileIfStmt(st *ast.IfStmt) {
@@ -445,7 +506,7 @@ func (c *Compiler) compileFnDecl(st *ast.FnDecl) {
 	name := st.Name
 	params := st.Params
 	if st.Receiver != nil {
-		name = c.methods[st.Name]
+		name = c.globalKey(receiverTypeName(st.Receiver) + "." + st.Name)
 		params = append([]ast.Param{*st.Receiver}, st.Params...)
 	}
 	idx := c.compileFunction(name, params, st.Ret, st.Body)
@@ -840,6 +901,37 @@ func (c *Compiler) compileCall(ex *ast.Call) {
 		}
 		if id, ok := fld.X.(*ast.Ident); ok && id.Name == "gc" && fld.Name == "collect" && len(ex.Args) == 0 {
 			c.emit(OP_GC_COLLECT, line)
+			return
+		}
+		if mc, isStatic := c.methodCalls[ex]; isStatic {
+			gkey := c.methodKeys[mc.Recv+"."+mc.Method]
+			if gkey == "" {
+				gkey = c.globalKey(mc.Recv + "." + mc.Method)
+			}
+			c.emitOp2(OP_LOAD_GLOBAL, uint16(c.globalIndex(gkey)), line)
+			c.compileExpr(fld.X)
+			for _, a := range ex.Args {
+				c.compileExpr(a)
+			}
+			if len(ex.Args)+1 > 255 {
+				c.errorAt(CodeMissingDecl, "too many arguments", ex.LParen)
+			}
+			c.emitOp1(OP_CALL, byte(len(ex.Args)+1), line)
+			return
+		}
+		if dc, isDyn := c.dynCalls[ex]; isDyn {
+			c.compileExpr(fld.X)
+			mIdx := c.chunk().AddConst(Const{Kind: ConstStr, Str: dc.Method})
+			tIdx := c.chunk().AddConst(Const{Kind: ConstStr, Str: dc.Trait})
+			c.emitOp2(OP_DYN_METHOD, mIdx, line)
+			c.chunk().WriteOperand(tIdx, line)
+			for _, a := range ex.Args {
+				c.compileExpr(a)
+			}
+			if len(ex.Args)+1 > 255 {
+				c.errorAt(CodeMissingDecl, "too many arguments", ex.LParen)
+			}
+			c.emitOp1(OP_CALL, byte(len(ex.Args)+1), line)
 			return
 		}
 		if gkey, isMethod := c.methods[fld.Name]; isMethod {

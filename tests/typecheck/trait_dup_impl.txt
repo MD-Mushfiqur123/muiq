@@ -1,0 +1,7 @@
+trait Area { fn area(self) -> float }
+struct Circle { r: float }
+impl Area for Circle { fn area(self) -> float { return self.r } }
+impl Area for Circle { fn area(self) -> float { return self.r } }
+fn main() { }
+---
+MQ3002: duplicate impl of trait 'Area' for struct 'Circle' (4:6)

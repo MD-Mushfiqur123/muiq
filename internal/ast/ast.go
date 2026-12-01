@@ -166,10 +166,18 @@ type ReturnStmt struct {
 func (s *ReturnStmt) Position() Pos { return s.RetPos }
 func (s *ReturnStmt) stmtNode()     {}
 
+// TypeParam is one generic type parameter with optional trait
+// bounds: `T` or `T: Drawable + Other`.
+type TypeParam struct {
+	Name   string
+	Bounds []string
+	Pos    Pos
+}
+
 type FnDecl struct {
 	Name       string
 	NamePos    Pos
-	TypeParams []string
+	TypeParams []*TypeParam
 	Receiver   *Param
 	Params     []Param
 	Ret        *TypeAnn
@@ -188,7 +196,7 @@ type StructFieldDecl struct {
 type StructDecl struct {
 	Name       string
 	NamePos    Pos
-	TypeParams []string
+	TypeParams []*TypeParam
 	Fields     []StructFieldDecl
 }
 
@@ -209,6 +217,48 @@ type EnumDecl struct {
 
 func (s *EnumDecl) Position() Pos { return s.NamePos }
 func (s *EnumDecl) stmtNode()     {}
+
+// TraitDecl declares a trait: a named set of method signatures.
+// Methods with a Body are defaults every implementer inherits;
+// bodyless methods must be implemented by every impl.
+type TraitDecl struct {
+	Name    string
+	NamePos Pos
+	Methods []*FnDecl
+}
+
+func (s *TraitDecl) Position() Pos { return s.NamePos }
+func (s *TraitDecl) stmtNode()     {}
+
+// ImplDecl implements a trait for a struct: `impl Drawable for Circle
+// { ... }`. Methods are ordinary struct methods with an auto-inserted
+// `self` receiver typed as the struct.
+type ImplDecl struct {
+	Trait    string
+	Type     string
+	TraitPos Pos
+	TypePos  Pos
+	Methods  []*FnDecl
+}
+
+func (s *ImplDecl) Position() Pos { return s.TraitPos }
+func (s *ImplDecl) stmtNode()     {}
+
+// DynCall is checker→compiler wiring for dynamic dispatch: the call
+// targets a trait method on a trait object (or trait-bound type
+// parameter), resolved at runtime by the receiver's concrete type.
+type DynCall struct {
+	Trait  string
+	Method string
+}
+
+// MethodTarget is checker→compiler wiring for static dispatch: the
+// call targets a method on a known struct type, compiled to a direct
+// global load of `Recv.method`.
+type MethodTarget struct {
+	Recv   string
+	Method string
+}
 
 type MatchPat struct {
 	Wildcard bool

@@ -1,0 +1,6 @@
+trait Area { fn area(self) -> float }
+struct Circle { r: float }
+impl Area for Circle { }
+fn main() { }
+---
+MQ3003: struct 'Circle' does not implement trait 'Area': missing method 'area' (3:15)

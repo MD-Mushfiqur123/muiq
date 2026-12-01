@@ -183,6 +183,8 @@ func cmdRun(path string) int {
 	}
 	cp := compiler.New()
 	cp.SetGlobals(loader.Shared)
+	cp.SetDynCalls(ch.DynCalls())
+	cp.SetMethodCalls(ch.MethodCalls())
 	for _, mod := range loader.Order {
 		cp.Inherit(mod.Comp)
 	}
@@ -252,6 +254,8 @@ func cmdCheck(path string) int {
 	}
 	cp := compiler.New()
 	cp.SetGlobals(loader.Shared)
+	cp.SetDynCalls(ch.DynCalls())
+	cp.SetMethodCalls(ch.MethodCalls())
 	for _, mod := range loader.Order {
 		cp.Inherit(mod.Comp)
 	}
@@ -304,7 +308,10 @@ func cmdDisasm(path string) int {
 		printErrors(ch.Errors(), path, src)
 		return 1
 	}
-	fn, cerrs := compiler.Compile(prog)
+	cp := compiler.New()
+	cp.SetDynCalls(ch.DynCalls())
+	cp.SetMethodCalls(ch.MethodCalls())
+	fn, cerrs := cp.Compile(prog)
 	if len(cerrs) > 0 {
 		printErrors(cerrs, path, src)
 		return 1
@@ -415,6 +422,8 @@ func (rs *replState) run(src string) {
 	rs.checker = ch
 	cp := compiler.New()
 	cp.SetGlobals(rs.globals)
+	cp.SetDynCalls(ch.DynCalls())
+	cp.SetMethodCalls(ch.MethodCalls())
 	cp.Inherit(rs.compiler)
 	fn, cerrs := cp.Compile(prog)
 	if len(cerrs) > 0 {
