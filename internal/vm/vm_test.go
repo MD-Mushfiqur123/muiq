@@ -39,6 +39,9 @@ func runPipeline(t *testing.T, src string) (string, error) {
 		metas[name] = &StructMeta{Name: st.Name, Names: st.Names}
 	}
 	machine := New(metas)
+	for name, variants := range cp.Enums() {
+		machine.AddEnumMeta(name, variants)
+	}
 	for name, idx := range cp.Globals() {
 		machine.SetGlobal(name, idx)
 	}

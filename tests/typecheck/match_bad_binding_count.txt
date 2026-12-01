@@ -1,0 +1,11 @@
+enum Shape { Circle(float), Point }
+fn main() {
+    let s = Point
+    let x = match s {
+        Circle(a, b) => a,
+        Point => 0.0
+    }
+    print(x)
+}
+---
+MQ3004: variant 'Circle' has 1 field(s), pattern binds 2 (5:9)

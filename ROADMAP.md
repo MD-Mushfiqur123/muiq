@@ -18,7 +18,7 @@ traits, stdlib, concurrency, formatter/LSP, package ecosystem.
 
 ## Milestones
 
-### M1 — Methods and a real object story (this PR)
+### M1 — Methods and a real object story (shipped)
 
 - Struct methods with value receivers: `fn (p Point) magnitude() -> float`.
 - `recv.method(args)` call syntax; methods are globals named
@@ -40,14 +40,21 @@ traits, stdlib, concurrency, formatter/LSP, package ecosystem.
 - Next: `muiq mod init` + `muiq.mod` manifests, stdlib search path,
   `muiq build` bytecode bundles, qualified type annotations.
 
-### M3 — Sum types and error handling
+### M3 — Sum types and error handling (shipped)
 
-- Enums as tagged unions: `enum Shape { Circle(float), Rect(float, float) }`
-  with `match` expression and exhaustiveness checking.
-- Errors as values: `enum Result[T, E] { Ok(T), Err(E) }` plus `?` for
-  propagation; no exceptions, panics only for programmer bugs.
-- Runtime errors keep exit code 70 and stack traces; match failure is
-  MQ-classified at check time.
+- ✅ Enums as tagged unions: `enum Shape { Circle(float), Rect(float, float),
+  Point }` — payload variants constructed by call, zero-payload variants are
+  bare values; qualified construction across modules (`math.Circle(1.0)`).
+- ✅ `match` expression with positional payload bindings and `_` catch-all;
+  **exhaustiveness enforced at check time (MQ3009)**; duplicate arms
+  (MQ3002), bad binding counts (MQ3004), unknown variants (MQ3001),
+  match on non-enum (MQ3003) all compile errors.
+- ✅ Errors as values: builtin `enum Result { Ok(any), Err(any) }` plus the
+  postfix `?` operator for propagation (early-returns the `Err` value;
+  requires the enclosing fn to return `Result`). No exceptions — runtime
+  errors keep exit code 70 and stack traces for programmer bugs.
+- Next (M4): with generics, `Result` becomes the library type
+  `Result[T, E]` instead of a builtin with erased `any` payloads.
 
 ### M4 — Generics
 

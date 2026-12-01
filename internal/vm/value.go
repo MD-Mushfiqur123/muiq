@@ -35,6 +35,7 @@ const (
 	OStruct
 	OClosure
 	OMap
+	OEnum
 )
 
 type StructMeta struct {
@@ -47,6 +48,7 @@ type Obj struct {
 	Mark   bool
 	Next   *Obj
 	Meta   *StructMeta
+	Tag    int
 	Arr    []Value
 	Fields []Value
 	Map    map[Value]Value
@@ -131,6 +133,19 @@ func FormatValue(v Value) string {
 				name = v.Obj.Meta.Name
 			}
 			return name + "{" + strings.Join(parts, ", ") + "}"
+		case OEnum:
+			variant := "?"
+			if v.Obj.Meta != nil && v.Obj.Tag < len(v.Obj.Meta.Names) {
+				variant = v.Obj.Meta.Names[v.Obj.Tag]
+			}
+			parts := make([]string, 0, len(v.Obj.Fields))
+			for _, f := range v.Obj.Fields {
+				parts = append(parts, FormatValue(f))
+			}
+			if len(parts) == 0 {
+				return variant
+			}
+			return variant + "(" + strings.Join(parts, ", ") + ")"
 		case OMap:
 			type kv struct {
 				k Value

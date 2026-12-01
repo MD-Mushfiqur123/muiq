@@ -183,6 +183,10 @@ func (l *Lexer) Next() Token {
 			l.advance()
 			return l.emit(EQ, "==", startLine, startCol, startOff)
 		}
+		if l.peek() == '>' {
+			l.advance()
+			return l.emit(FATARROW, "=>", startLine, startCol, startOff)
+		}
 		return l.emit(ASSIGN, "=", startLine, startCol, startOff)
 	case '!':
 		if l.peek() == '=' {
@@ -228,6 +232,8 @@ func (l *Lexer) Next() Token {
 		return l.emit(COLON, ":", startLine, startCol, startOff)
 	case ';':
 		return l.emit(SEMICOLON, ";", startLine, startCol, startOff)
+	case '?':
+		return l.emit(QUESTION, "?", startLine, startCol, startOff)
 	case '(':
 		return l.emit(LPAREN, "(", startLine, startCol, startOff)
 	case ')':

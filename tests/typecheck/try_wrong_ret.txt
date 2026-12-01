@@ -1,0 +1,9 @@
+fn f(n: int) -> Result {
+    return Ok(n)
+}
+fn g(n: int) -> int {
+    let v = f(n)?
+    return v
+}
+---
+MQ3003: '?' requires the enclosing function to return Result, got 'int' (5:17)

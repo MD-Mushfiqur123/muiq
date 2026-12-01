@@ -116,6 +116,27 @@ func (p *Printer) stmt(s Stmt) {
 		p.depth--
 		p.indent()
 		p.b.WriteString(")\n")
+	case *EnumDecl:
+		p.b.WriteString("(enum " + st.Name + "\n")
+		p.depth++
+		for _, v := range st.Variants {
+			p.indent()
+			p.b.WriteString("(variant " + v.Name)
+			if len(v.Types) > 0 {
+				p.b.WriteString("(")
+				for i, t := range v.Types {
+					if i > 0 {
+						p.b.WriteString(", ")
+					}
+					p.b.WriteString(t.String())
+				}
+				p.b.WriteString(")")
+			}
+			p.b.WriteString(")\n")
+		}
+		p.depth--
+		p.indent()
+		p.b.WriteString(")\n")
 	case *Block:
 		p.b.WriteString("(block\n")
 		p.depth++
@@ -249,6 +270,40 @@ func (p *Printer) expr(e Expr) {
 			p.expr(f.Value)
 		}
 		p.b.WriteString("})")
+	case *MatchExpr:
+		p.b.WriteString("(match ")
+		p.expr(ex.Scrutinee)
+		p.b.WriteString("\n")
+		p.depth++
+		for _, arm := range ex.Arms {
+			p.indent()
+			p.b.WriteString("(arm ")
+			if arm.Pattern.Wildcard {
+				p.b.WriteString("_")
+			} else {
+				p.b.WriteString(arm.Pattern.Variant)
+				if len(arm.Pattern.Bindings) > 0 {
+					p.b.WriteString("(")
+					for i, b := range arm.Pattern.Bindings {
+						if i > 0 {
+							p.b.WriteString(", ")
+						}
+						p.b.WriteString(b)
+					}
+					p.b.WriteString(")")
+				}
+			}
+			p.b.WriteString(" ")
+			p.expr(arm.Body)
+			p.b.WriteString(")\n")
+		}
+		p.depth--
+		p.indent()
+		p.b.WriteString(")")
+	case *Try:
+		p.b.WriteString("(try ")
+		p.expr(ex.X)
+		p.b.WriteString("?)")
 	case *FnExpr:
 		p.b.WriteString("(fn-expr(")
 		p.writeParams(ex.Params)

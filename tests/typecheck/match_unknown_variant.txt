@@ -1,0 +1,13 @@
+enum Shape { Circle(float), Point }
+fn main() {
+    let s = Circle(1.0)
+    let x = match s {
+        Squre(r) => r,
+        _ => 0.0
+    }
+    print(x)
+}
+---
+MQ3001: enum 'Shape' has no variant 'Squre' (5:9)
+MQ3001: undefined variable 'r' (did you mean 's'?) (5:21)
+MQ3003: match arms differ: 'void' vs 'float' (6:14)

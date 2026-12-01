@@ -9,6 +9,7 @@ const (
 	ConstFloat
 	ConstStr
 	ConstFn
+	ConstEnum
 )
 
 type Const struct {
@@ -29,6 +30,8 @@ func (c Const) String() string {
 		return fmt.Sprintf("str %q", c.Str)
 	case ConstFn:
 		return fmt.Sprintf("fn %s", c.Fn.Name)
+	case ConstEnum:
+		return fmt.Sprintf("enum %s tag %d", c.Str, c.Int)
 	}
 	return "?"
 }
