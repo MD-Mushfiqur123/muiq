@@ -1,0 +1,7 @@
+struct Box { v: int }
+
+fn (b Box) twice() -> int { return b.v * 2 }
+fn (b Box) twice() -> int { return b.v * 3 }
+
+---
+MQ3002: duplicate method 'twice' on struct 'Box' (4:12)

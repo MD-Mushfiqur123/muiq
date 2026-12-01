@@ -1,0 +1,11 @@
+struct Box { v: int }
+
+fn (b Box) twice() -> int { return b.v * 2 }
+
+fn main() {
+    let b = Box{v: 4}
+    print(b.twice(1, 2))
+}
+
+---
+MQ3004: method 'twice' expects 0 argument(s), got 2 (7:18)

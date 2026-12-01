@@ -1,0 +1,7 @@
+struct Box { v: int }
+
+fn (b Box) grow(by: int) -> int { return b.v + by }
+fn (o Box) grow(by: int) -> int { return o.v + by }
+
+---
+MQ3002: duplicate method 'grow' on struct 'Box' (4:12)

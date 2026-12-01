@@ -306,18 +306,20 @@ func runRepl() {
 }
 
 type replState struct {
-	globals map[string]int
-	metas   map[string]*vm.StructMeta
-	machine *vm.VM
-	checker *checker.Checker
+	globals  map[string]int
+	metas    map[string]*vm.StructMeta
+	machine  *vm.VM
+	checker  *checker.Checker
+	compiler *compiler.Compiler
 }
 
 func newReplState() *replState {
 	return &replState{
-		globals: map[string]int{},
-		metas:   map[string]*vm.StructMeta{},
-		machine: vm.New(map[string]*vm.StructMeta{}),
-		checker: checker.New(),
+		globals:  map[string]int{},
+		metas:    map[string]*vm.StructMeta{},
+		machine:  vm.New(map[string]*vm.StructMeta{}),
+		checker:  checker.New(),
+		compiler: compiler.New(),
 	}
 }
 
@@ -337,6 +339,7 @@ func (rs *replState) run(src string) {
 	rs.checker = ch
 	cp := compiler.New()
 	cp.SetGlobals(rs.globals)
+	cp.Inherit(rs.compiler)
 	fn, cerrs := cp.Compile(prog)
 	if len(cerrs) > 0 {
 		printErrors(cerrs, "<repl>", src)
@@ -346,6 +349,7 @@ func (rs *replState) run(src string) {
 		rs.globals[k] = v
 		rs.machine.SetGlobal(k, v)
 	}
+	rs.compiler = cp
 	for name, st := range ch.Structs() {
 		meta := &vm.StructMeta{Name: st.Name, Names: st.Names}
 		rs.metas[name] = meta
