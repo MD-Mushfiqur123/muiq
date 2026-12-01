@@ -60,6 +60,8 @@ fn main() {
 	metas := map[string]*vm.StructMeta{}
 	cp := compiler.New()
 	cp.SetGlobals(l.Shared)
+	cp.SetMethodCalls(ch.MethodCalls())
+	cp.SetDynCalls(ch.DynCalls())
 	for _, mod := range l.Order {
 		cp.Inherit(mod.Comp)
 		for name, fields := range mod.Comp.Structs() {

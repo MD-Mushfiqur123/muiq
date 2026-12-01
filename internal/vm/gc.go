@@ -14,6 +14,7 @@ const CodeNilDeref = 5003
 const CodeUnsupportedOp = 3003
 const CodeArgCount = 5004
 const CodeStackOverflow = 5005
+const CodeDynMethod = 5006
 
 type RuntimeError struct {
 	Code   int

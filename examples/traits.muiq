@@ -1,0 +1,62 @@
+trait Area {
+    fn area(self) -> float
+    fn describe(self) -> str {
+        return "shape"
+    }
+}
+
+struct Circle {
+    r: float,
+}
+
+struct Square {
+    side: float,
+}
+
+impl Area for Circle {
+    fn area(self) -> float {
+        return 3.14159 * self.r * self.r
+    }
+}
+
+impl Area for Square {
+    fn area(self) -> float {
+        return self.side * self.side
+    }
+    fn describe(self) -> str {
+        return "square!"
+    }
+}
+
+fn render[T: Area](d: T) -> str {
+    return d.describe()
+}
+
+fn total[T: Area](xs: [T]) -> float {
+    let sum = 0.0
+    for x in xs {
+        sum = sum + x.area()
+    }
+    return sum
+}
+
+fn main() {
+    let c = Circle{r: 1.0}
+    let s = Square{side: 2.0}
+
+    let d: Area = c
+    print(d.area())
+    print(d.describe())
+
+    let e: Area = s
+    print(e.describe())
+
+    print(render(c))
+    print(render(s))
+
+    let shapes: [Area] = [c, s]
+    print(total(shapes))
+    for x in shapes {
+        print(x.area())
+    }
+}

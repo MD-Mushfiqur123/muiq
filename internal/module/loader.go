@@ -137,6 +137,8 @@ func (l *Loader) LoadModule(importPath string, fromDir string) *Loaded {
 	cp := compiler.New()
 	cp.SetGlobals(l.Shared)
 	cp.SetPrefix(name)
+	cp.SetDynCalls(ch.DynCalls())
+	cp.SetMethodCalls(ch.MethodCalls())
 	chunk, cerrs := cp.Compile(prog)
 	if len(cerrs) > 0 {
 		l.fail(abs, text, cerrs...)
@@ -202,6 +204,12 @@ func (l *Loader) collectExports(mod *Loaded, prog *ast.Program, ch *checker.Chec
 				ft := checker.FuncType{Params: et.FieldTypes[vname], Ret: et}
 				mod.Exports[vname] = ft
 			}
+		case *ast.TraitDecl:
+			tt, ok := ch.Traits()[st.Name]
+			if !ok || !isExported(st.Name) {
+				continue
+			}
+			mod.Exports[st.Name] = tt
 		}
 	}
 }

@@ -90,6 +90,7 @@ type FuncType struct {
 	Params     []Type
 	Ret        Type
 	TypeParams []string
+	TypeBounds map[string][]string
 }
 
 func (f FuncType) String() string {
@@ -192,10 +193,26 @@ type methodKey struct {
 	name string
 }
 
+// TraitType is a named set of method signatures. Values of trait type
+// are trait objects: any struct whose type implements the trait. Calls
+// on them dispatch dynamically at runtime by the receiver's concrete
+// type (OP_DYN_METHOD).
+type TraitType struct {
+	Name     string
+	Methods  map[string]*FuncType
+	Defaults map[string]bool
+	Pos      ast.Pos
+}
+
+func (t *TraitType) String() string { return t.Name }
+
 type Checker struct {
 	structs       map[string]*StructType
 	enums         map[string]*EnumType
 	variantOwner  map[string]string
+	traits        map[string]*TraitType
+	traitDecls    map[string]*ast.TraitDecl
+	impls         map[string]bool
 	fns           map[string]*FuncType
 	fnDecls       map[string]*ast.FnDecl
 	methods       map[string]map[string]*FuncType
@@ -205,7 +222,10 @@ type Checker struct {
 	topVars       map[string]Type
 	checkedBodies map[string]bool
 	tparams       []string
+	tbounds       []map[string][]string
 	instantiated  map[string]*StructType
+	dynCalls      map[*ast.Call]ast.DynCall
+	methodCalls   map[*ast.Call]ast.MethodTarget
 	fnRet         Type
 	inFn          bool
 	errs          []lexer.Error
@@ -216,6 +236,9 @@ func New() *Checker {
 		structs:       map[string]*StructType{},
 		enums:         map[string]*EnumType{},
 		variantOwner:  map[string]string{},
+		traits:        map[string]*TraitType{},
+		traitDecls:    map[string]*ast.TraitDecl{},
+		impls:         map[string]bool{},
 		fns:           map[string]*FuncType{},
 		fnDecls:       map[string]*ast.FnDecl{},
 		methods:       map[string]map[string]*FuncType{},
@@ -225,6 +248,8 @@ func New() *Checker {
 		topVars:       map[string]Type{},
 		checkedBodies: map[string]bool{},
 		instantiated:  map[string]*StructType{},
+		dynCalls:      map[*ast.Call]ast.DynCall{},
+		methodCalls:   map[*ast.Call]ast.MethodTarget{},
 	}
 	c.enums[BuiltinResult.Name] = BuiltinResult
 	c.variantOwner["Ok"] = BuiltinResult.Name
@@ -233,6 +258,21 @@ func New() *Checker {
 }
 
 func (c *Checker) Inherit(prev *Checker) {
+	for k, v := range prev.traits {
+		if _, ok := c.traits[k]; !ok {
+			c.traits[k] = v
+		}
+	}
+	for k, v := range prev.traitDecls {
+		if _, ok := c.traitDecls[k]; !ok {
+			c.traitDecls[k] = v
+		}
+	}
+	for k, v := range prev.impls {
+		if _, ok := c.impls[k]; !ok {
+			c.impls[k] = v
+		}
+	}
 	for k, v := range prev.fns {
 		if _, ok := c.fns[k]; !ok {
 			c.fns[k] = v
@@ -278,6 +318,17 @@ func (c *Checker) Inherit(prev *Checker) {
 }
 
 func (c *Checker) Errors() []lexer.Error { return c.errs }
+
+// DynCalls returns the method calls the checker resolved to dynamic
+// dispatch (trait objects and trait-bound type parameters). The
+// compiler consults this map when emitting call sites.
+func (c *Checker) DynCalls() map[*ast.Call]ast.DynCall { return c.dynCalls }
+
+// MethodCalls returns statically-dispatched method calls keyed by call
+// node, with the receiver's struct name for global-key resolution.
+func (c *Checker) MethodCalls() map[*ast.Call]ast.MethodTarget { return c.methodCalls }
+
+func (c *Checker) Traits() map[string]*TraitType { return c.traits }
 
 func (c *Checker) Structs() map[string]*StructType { return c.structs }
 
@@ -366,12 +417,20 @@ func (c *Checker) Check(prog *ast.Program) {
 		c.scopes.declareSeeded(name, t)
 	}
 	for _, d := range prog.Decls {
+		if t, ok := d.(*ast.TraitDecl); ok {
+			c.registerTraitShell(t)
+		}
+	}
+	for _, d := range prog.Decls {
 		switch st := d.(type) {
 		case *ast.StructDecl:
 			c.registerStruct(st)
 		case *ast.EnumDecl:
 			c.registerEnum(st)
 		}
+	}
+	for _, td := range c.traitDecls {
+		c.resolveTraitSigs(td)
 	}
 	for _, d := range prog.Decls {
 		switch st := d.(type) {
@@ -381,16 +440,21 @@ func (c *Checker) Check(prog *ast.Program) {
 			} else {
 				c.registerFn(st)
 			}
+		case *ast.ImplDecl:
+			c.registerImpl(st)
 		}
 	}
 	for _, d := range prog.Decls {
 		switch d.(type) {
-		case *ast.StructDecl, *ast.EnumDecl, *ast.FnDecl:
+		case *ast.StructDecl, *ast.EnumDecl, *ast.FnDecl, *ast.TraitDecl, *ast.ImplDecl:
 			continue
 		}
 		c.checkStmt(d)
 	}
 	for mk, st := range c.methodDecls {
+		if st.Body == nil {
+			continue
+		}
 		ft := c.methods[mk.recv][mk.name]
 		c.fnRet = ft.Ret
 		c.inFn = true
@@ -403,6 +467,9 @@ func (c *Checker) Check(prog *ast.Program) {
 		c.scopes = newScope(nil)
 		c.inFn = false
 	}
+	for _, td := range c.traitDecls {
+		c.checkTraitDefaultBodies(td)
+	}
 	for name, ft := range c.fns {
 		if c.checkedBodies[name] {
 			continue
@@ -413,6 +480,7 @@ func (c *Checker) Check(prog *ast.Program) {
 		}
 		c.fnRet = ft.Ret
 		c.inFn = true
+		c.pushTParams(fn.TypeParams)
 		c.scopes = newScope(nil)
 		for i, p := range fn.Params {
 			pt := ft.Params[i]
@@ -420,6 +488,7 @@ func (c *Checker) Check(prog *ast.Program) {
 		}
 		c.checkBlockBody(fn.Body)
 		c.checkedBodies[name] = true
+		c.popTParams(len(fn.TypeParams))
 		c.scopes = newScope(nil)
 		c.inFn = false
 	}
@@ -431,7 +500,8 @@ func (c *Checker) registerStruct(st *ast.StructDecl) {
 		c.errorAt(CodeDuplicate, "duplicate declaration of struct '"+st.Name+"'", pos)
 		return
 	}
-	s := &StructType{Name: st.Name, Fields: map[string]Type{}, TypeParams: st.TypeParams, Pos: pos}
+	tpNames := typeParamNames(st.TypeParams)
+	s := &StructType{Name: st.Name, Fields: map[string]Type{}, TypeParams: tpNames, Pos: pos}
 	c.structs[st.Name] = s
 	c.pushTParams(st.TypeParams)
 	defer c.popTParams(len(st.TypeParams))
@@ -448,6 +518,147 @@ func (c *Checker) registerStruct(st *ast.StructDecl) {
 		s.RawFields = s.Fields
 		s.Fields = nil
 	}
+}
+
+// registerTraitShell reserves a trait's name and stores its AST so
+// struct fields and other signatures can reference the trait before
+// method signatures are resolved.
+func (c *Checker) registerTraitShell(st *ast.TraitDecl) {
+	if _, ok := c.traits[st.Name]; ok {
+		c.errorAt(CodeDuplicate, "duplicate declaration of trait '"+st.Name+"'", st.NamePos)
+		return
+	}
+	if _, ok := c.structs[st.Name]; ok {
+		c.errorAt(CodeDuplicate, "duplicate declaration: '"+st.Name+"' is already a struct", st.NamePos)
+		return
+	}
+	c.traits[st.Name] = &TraitType{Name: st.Name, Methods: map[string]*FuncType{}, Defaults: map[string]bool{}, Pos: st.NamePos}
+	c.traitDecls[st.Name] = st
+}
+
+// resolveTraitSigs fills a trait's method signatures after all structs
+// and enums are registered, so signatures may name any local type.
+func (c *Checker) resolveTraitSigs(st *ast.TraitDecl) {
+	tt := c.traits[st.Name]
+	if tt == nil {
+		return
+	}
+	for _, m := range st.Methods {
+		if _, dup := tt.Methods[m.Name]; dup {
+			c.errorAt(CodeDuplicate, "duplicate method '"+m.Name+"' in trait '"+st.Name+"'", m.NamePos)
+			continue
+		}
+		params := []Type{tt}
+		for _, p := range m.Params {
+			params = append(params, c.resolveType(p.Type))
+		}
+		var ret Type = TVoid
+		if m.Ret != nil {
+			ret = c.resolveType(m.Ret)
+		}
+		ft := &FuncType{Params: params, Ret: ret}
+		tt.Methods[m.Name] = ft
+		if m.Body != nil {
+			tt.Defaults[m.Name] = true
+		}
+	}
+}
+
+// registerImpl checks `impl Trait for Struct`: the trait and struct
+// must exist, the impl must be the first for that pair, every method
+// must match the trait's signature, and all non-default methods must
+// be covered (or inherited defaults count automatically).
+func (c *Checker) registerImpl(st *ast.ImplDecl) {
+	tt, ok := c.traits[st.Trait]
+	if !ok {
+		c.errorAt(CodeUndefined, "unknown trait '"+st.Trait+"'"+c.suggest(st.Trait, c.traitNames()), st.TraitPos)
+		for _, m := range st.Methods {
+			c.registerMethod(m)
+		}
+		return
+	}
+	stp, ok := c.lookupStructType(st.Type)
+	if !ok {
+		c.errorAt(CodeUndefined, "unknown struct '"+st.Type+"'"+c.suggest(st.Type, c.knownTypeNames()), st.TypePos)
+		return
+	}
+	key := st.Trait + "\x00" + stp.Name
+	if c.impls[key] {
+		c.errorAt(CodeDuplicate, "duplicate impl of trait '"+st.Trait+"' for struct '"+stp.Name+"'", st.TraitPos)
+		return
+	}
+	c.impls[key] = true
+	for _, m := range st.Methods {
+		c.registerMethod(m)
+	}
+	for mname, tft := range tt.Methods {
+		sft, has := c.methods[stp.Name][mname]
+		if !has {
+			if !tt.Defaults[mname] {
+				c.errorAt(CodeTypeMismatch, "struct '"+stp.Name+"' does not implement trait '"+tt.Name+"': missing method '"+mname+"'", st.TypePos)
+			}
+			continue
+		}
+		if len(sft.Params) != len(tft.Params) {
+			c.errorAt(CodeArityMismatch, "method '"+mname+"' on '"+stp.Name+"' must take "+fmt.Sprint(len(tft.Params)-1)+" argument(s) to satisfy trait '"+tt.Name+"'", st.TypePos)
+			continue
+		}
+		for i := 1; i < len(tft.Params); i++ {
+			if !typesCompatible(tft.Params[i], sft.Params[i], false) {
+				c.errorAt(CodeTypeMismatch, "method '"+mname+"' on '"+stp.Name+"' does not match trait '"+tt.Name+"': parameter "+fmt.Sprint(i)+" expected '"+typeString(tft.Params[i])+"', got '"+typeString(sft.Params[i])+"'", st.TypePos)
+			}
+		}
+		if !typesCompatible(tft.Ret, sft.Ret, false) {
+			c.errorAt(CodeTypeMismatch, "method '"+mname+"' on '"+stp.Name+"' does not match trait '"+tt.Name+"': return expected '"+typeString(tft.Ret)+"', got '"+typeString(sft.Ret)+"'", st.TypePos)
+		}
+	}
+}
+
+// checkTraitDefaultBodies type-checks the bodies of trait default
+// methods. `self` is the trait object type, so calls on it dispatch
+// dynamically to the implementing struct.
+func (c *Checker) checkTraitDefaultBodies(st *ast.TraitDecl) {
+	tt := c.traits[st.Name]
+	if tt == nil {
+		return
+	}
+	for _, m := range st.Methods {
+		if m.Body == nil {
+			continue
+		}
+		ft := tt.Methods[m.Name]
+		if ft == nil {
+			continue
+		}
+		prevScopes, prevRet, prevIn := c.scopes, c.fnRet, c.inFn
+		c.fnRet, c.inFn = ft.Ret, true
+		c.scopes = newScope(nil)
+		c.scopes.declare("self", ft.Params[0])
+		for i, p := range m.Params {
+			c.scopes.declare(p.Name, ft.Params[i+1])
+		}
+		c.checkBlockBody(m.Body)
+		c.scopes, c.fnRet, c.inFn = prevScopes, prevRet, prevIn
+	}
+}
+
+func typeParamNames(tps []*ast.TypeParam) []string {
+	if len(tps) == 0 {
+		return nil
+	}
+	names := make([]string, len(tps))
+	for i, tp := range tps {
+		names[i] = tp.Name
+	}
+	return names
+}
+
+func (c *Checker) traitNames() map[string]bool {
+	m := map[string]bool{}
+	for k := range c.traits {
+		m[k] = true
+	}
+	return m
 }
 
 func (c *Checker) registerEnum(st *ast.EnumDecl) {
@@ -495,14 +706,6 @@ func (c *Checker) registerMethod(st *ast.FnDecl) {
 		c.errorAt(CodeDuplicate, "duplicate method '"+st.Name+"' on struct '"+stp.Name+"'", st.NamePos)
 		return
 	}
-	for other, ms := range c.methods {
-		if other != stp.Name {
-			if _, has := ms[st.Name]; has {
-				c.errorAt(CodeDuplicate, "method '"+st.Name+"' is already defined on struct '"+other+"' (method names must be unique across structs)", st.NamePos)
-				return
-			}
-		}
-	}
 	params := []Type{rt}
 	for _, p := range st.Params {
 		params = append(params, c.resolveType(p.Type))
@@ -542,24 +745,39 @@ func (c *Checker) registerFn(st *ast.FnDecl) {
 	if st.Ret != nil {
 		ret = c.resolveType(st.Ret)
 	}
-	c.fns[st.Name] = &FuncType{Params: params, Ret: ret, TypeParams: st.TypeParams}
+	ft := &FuncType{Params: params, Ret: ret, TypeParams: typeParamNames(st.TypeParams)}
+	if len(st.TypeParams) > 0 {
+		ft.TypeBounds = map[string][]string{}
+		for _, tp := range st.TypeParams {
+			if len(tp.Bounds) > 0 {
+				ft.TypeBounds[tp.Name] = tp.Bounds
+			}
+		}
+	}
+	c.fns[st.Name] = ft
 	c.fnDecls[st.Name] = st
 }
 
-func (c *Checker) pushTParams(names []string) {
-	for _, n := range names {
+func (c *Checker) pushTParams(tps []*ast.TypeParam) {
+	bounds := map[string][]string{}
+	for _, tp := range tps {
 		for _, cur := range c.tparams {
-			if cur == n {
-				c.errorAt(CodeDuplicate, "duplicate type parameter '"+n+"'", ast.Pos{})
+			if cur == tp.Name {
+				c.errorAt(CodeDuplicate, "duplicate type parameter '"+tp.Name+"'", ast.Pos{})
 				break
 			}
 		}
-		c.tparams = append(c.tparams, n)
+		c.tparams = append(c.tparams, tp.Name)
+		if len(tp.Bounds) > 0 {
+			bounds[tp.Name] = tp.Bounds
+		}
 	}
+	c.tbounds = append(c.tbounds, bounds)
 }
 
 func (c *Checker) popTParams(n int) {
 	c.tparams = c.tparams[:len(c.tparams)-n]
+	c.tbounds = c.tbounds[:len(c.tbounds)-1]
 }
 
 func isTParam(t Type) bool {
@@ -597,6 +815,9 @@ func (c *Checker) resolveType(t *ast.TypeAnn) Type {
 				return TParam{Name: t.Name}
 			}
 		}
+		if tt, ok := c.traits[t.Name]; ok {
+			return tt
+		}
 		switch t.Name {
 		case "int":
 			return TInt
@@ -625,7 +846,7 @@ func (c *Checker) resolveType(t *ast.TypeAnn) Type {
 				base := t.Name[i+1:]
 				if t2, has := ns.Exports[base]; has {
 					switch t2.(type) {
-					case *StructType, *EnumType:
+					case *StructType, *EnumType, *TraitType:
 						return t2
 					}
 					c.errorAt(CodeTypeMismatch, "module '"+ns.Name+"' member '"+base+"' is not a type", t.Pos)
@@ -1015,6 +1236,12 @@ func typesCompatible(want, got Type, allowWiden bool) bool {
 	if sameType(want, got) {
 		return true
 	}
+	if tw, ok := want.(*TraitType); ok {
+		if sg, ok2 := got.(*StructType); ok2 {
+			return structSatisfies(sg, tw)
+		}
+		return false
+	}
 	if aw, ok := want.(ArrayType); ok {
 		ag, ok := got.(ArrayType)
 		return ok && typesCompatible(aw.Elem, ag.Elem, allowWiden)
@@ -1071,6 +1298,10 @@ func sameType(a, b Type) bool {
 		be, ok := b.(*EnumType)
 		return ok && ae.Name == be.Name
 	}
+	if at, ok := a.(*TraitType); ok {
+		bt, ok := b.(*TraitType)
+		return ok && at.Name == bt.Name
+	}
 	if as, ok := a.(*StructType); ok {
 		bs, ok := b.(*StructType)
 		return ok && as.Name == bs.Name
@@ -1088,6 +1319,35 @@ func sameType(a, b Type) bool {
 		return ok && sameType(am.Key, bm.Key) && sameType(am.Elem, bm.Elem)
 	}
 	return a == b
+}
+
+// structSatisfies reports whether a struct provides every non-default
+// method of a trait. Signature compatibility is enforced when the impl
+// is declared, so presence is enough at use sites.
+func structSatisfies(sg *StructType, tw *TraitType) bool {
+	for n := range tw.Methods {
+		if tw.Defaults[n] {
+			continue
+		}
+		if _, has := sg.Methods[n]; !has {
+			return false
+		}
+	}
+	return true
+}
+
+// missingTraitMethod returns the first required method a struct lacks
+// for a trait, if any.
+func missingTraitMethod(sg *StructType, tw *TraitType) (string, bool) {
+	for n := range tw.Methods {
+		if tw.Defaults[n] {
+			continue
+		}
+		if _, has := sg.Methods[n]; !has {
+			return n, true
+		}
+	}
+	return "", false
 }
 
 func derefMap(expected *Type) (MapType, bool) {
@@ -1253,8 +1513,21 @@ func (c *Checker) checkExpr(e ast.Expr, expected *Type) Type {
 		return result
 	case *ast.ArrayLit:
 		var elem Type
+		var expectedElem *Type
+		if expected != nil {
+			if arr, ok := (*expected).(ArrayType); ok {
+				e := arr.Elem
+				expectedElem = &e
+			}
+		}
 		for _, el := range ex.Elems {
-			et := c.checkExpr(el, nil)
+			et := c.checkExpr(el, expectedElem)
+			if expectedElem != nil {
+				if elem == nil {
+					elem = et
+				}
+				continue
+			}
 			if elem == nil {
 				elem = et
 				continue
@@ -1509,6 +1782,12 @@ func (c *Checker) lookupIdent(name string) Type {
 
 func (c *Checker) checkMethodCall(fld *ast.Field, ex *ast.Call) Type {
 	xt := c.checkExpr(fld.X, nil)
+	if tt, ok := xt.(*TraitType); ok {
+		return c.checkTraitMethodCall(tt, fld, ex)
+	}
+	if tp, ok := xt.(TParam); ok {
+		return c.checkTParamMethodCall(tp, fld, ex)
+	}
 	stp, ok := xt.(*StructType)
 	if !ok {
 		return c.checkPlainCall(ex)
@@ -1534,7 +1813,99 @@ func (c *Checker) checkMethodCall(fld *ast.Field, ex *ast.Call) Type {
 		}
 		c.checkExpr(a, want)
 	}
+	c.methodCalls[ex] = ast.MethodTarget{Recv: stp.Name, Method: fld.Name}
 	return mft.Ret
+}
+
+// checkTraitMethodCall checks a call on a trait object. The call is
+// recorded for the compiler, which emits a runtime dispatch by the
+// receiver's concrete type.
+func (c *Checker) checkTraitMethodCall(tt *TraitType, fld *ast.Field, ex *ast.Call) Type {
+	mft, has := tt.Methods[fld.Name]
+	if !has {
+		c.errorAt(CodeUndefined, "trait '"+tt.Name+"' has no method '"+fld.Name+"'"+c.suggest(fld.Name, methodNames(tt.Methods)), fld.Pos)
+		for _, a := range ex.Args {
+			c.checkExpr(a, nil)
+		}
+		return TVoid
+	}
+	nparams := len(mft.Params) - 1
+	if len(ex.Args) != nparams {
+		c.errorAt(CodeArityMismatch, "method '"+fld.Name+"' expects "+fmt.Sprint(nparams)+" argument(s), got "+fmt.Sprint(len(ex.Args)), ex.LParen)
+	}
+	for i, a := range ex.Args {
+		var want *Type
+		if i+1 < len(mft.Params) && mft.Params[i+1] != nil {
+			w := mft.Params[i+1]
+			want = &w
+		}
+		c.checkExpr(a, want)
+	}
+	c.dynCalls[ex] = ast.DynCall{Trait: tt.Name, Method: fld.Name}
+	return mft.Ret
+}
+
+// checkTParamMethodCall resolves a method call on a value whose type
+// is a trait-bounded type parameter: static dispatch through the
+// bound's trait, still compiled as a dynamic call (one body serves
+// every instantiation).
+func (c *Checker) checkTParamMethodCall(tp TParam, fld *ast.Field, ex *ast.Call) Type {
+	for _, frame := range c.tbounds {
+		bounds, has := frame[tp.Name]
+		if !has {
+			continue
+		}
+		for _, bn := range bounds {
+			tt := c.resolveTraitName(bn, fld.Pos)
+			if tt == nil {
+				continue
+			}
+			if mft, has := tt.Methods[fld.Name]; has {
+				nparams := len(mft.Params) - 1
+				if len(ex.Args) != nparams {
+					c.errorAt(CodeArityMismatch, "method '"+fld.Name+"' expects "+fmt.Sprint(nparams)+" argument(s), got "+fmt.Sprint(len(ex.Args)), ex.LParen)
+				}
+				for i, a := range ex.Args {
+					var want *Type
+					if i+1 < len(mft.Params) && mft.Params[i+1] != nil {
+						w := mft.Params[i+1]
+						want = &w
+					}
+					c.checkExpr(a, want)
+				}
+				c.dynCalls[ex] = ast.DynCall{Trait: tt.Name, Method: fld.Name}
+				return mft.Ret
+			}
+		}
+	}
+	c.errorAt(CodeUndefined, "type parameter '"+tp.Name+"' has no method '"+fld.Name+"' (add a trait bound: ["+tp.Name+": Trait])", fld.Pos)
+	for _, a := range ex.Args {
+		c.checkExpr(a, nil)
+	}
+	return TVoid
+}
+
+func (c *Checker) resolveTraitName(name string, pos ast.Pos) *TraitType {
+	if tt, ok := c.traits[name]; ok {
+		return tt
+	}
+	if i := strings.Index(name, "."); i > 0 {
+		if ns, ok := c.namespaces[name[:i]]; ok {
+			if tt, ok2 := ns.Exports[name[i+1:]].(*TraitType); ok2 {
+				return tt
+			}
+		}
+	}
+	c.errorAt(CodeUndefined, "unknown trait '"+name+"'"+c.suggest(name, c.traitNames()), pos)
+	return nil
+}
+
+func methodNames(ms map[string]*FuncType) map[string]bool {
+	m := map[string]bool{}
+	for k := range ms {
+		m[k] = true
+	}
+	return m
 }
 
 func (c *Checker) checkVariantCall(ex *ast.Call, vname string, ename string) Type {
@@ -1698,7 +2069,33 @@ func (c *Checker) checkGenericCall(ex *ast.Call, ft FuncType) Type {
 			c.unify(ft.Params[i], at, bindings, a.Position())
 		}
 	}
+	c.checkTypeBounds(ft, bindings, ex.LParen)
 	return c.substitute(ft.Ret, bindings)
+}
+
+// checkTypeBounds verifies trait bounds on a generic call's inferred
+// type arguments: each bound trait must actually be implemented by the
+// concrete struct the parameter was inferred as.
+func (c *Checker) checkTypeBounds(ft FuncType, bindings map[string]Type, pos ast.Pos) {
+	for tp, bounds := range ft.TypeBounds {
+		bt, bound := bindings[tp]
+		if !bound {
+			continue
+		}
+		stp, ok := bt.(*StructType)
+		if !ok {
+			continue
+		}
+		for _, bn := range bounds {
+			tt := c.resolveTraitName(bn, pos)
+			if tt == nil {
+				continue
+			}
+			if m, missing := missingTraitMethod(stp, tt); missing {
+				c.errorAt(CodeTypeMismatch, "struct '"+stp.Name+"' does not implement trait '"+tt.Name+"': missing method '"+m+"' (required by type parameter '"+tp+"')", pos)
+			}
+		}
+	}
 }
 
 func (c *Checker) checkField(ex *ast.Field) Type {
@@ -1723,6 +2120,10 @@ func (c *Checker) checkField(ex *ast.Field) Type {
 	}
 	st, ok := xt.(*StructType)
 	if !ok {
+		if _, isTrait := xt.(*TraitType); isTrait {
+			c.errorAt(CodeTypeMismatch, "trait objects have no fields — call a trait method instead", ex.Pos)
+			return TVoid
+		}
 		c.errorAt(CodeTypeMismatch, "cannot access field '"+ex.Name+"' on '"+xt.String()+"'", ex.Pos)
 		return TVoid
 	}

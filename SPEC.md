@@ -78,9 +78,9 @@ methods can be **generic** over type parameters (see §8.3).
 ### 3.3 v1 type features NOT included
 
 No interfaces, no type aliases. Enums (tagged unions), the `Result`/`?` error
-model (§8.2), and generics (§8.3) ARE included. `Result` payloads stay erased
-`any` until generic enums arrive (planned with M5); `map[K]V` is natively
-generic.
+model (§8.2), generics (§8.3), and traits with dynamic dispatch (§8.4) ARE
+included. `Result` payloads stay erased `any` until generic enums arrive;
+`map[K]V` is natively generic.
 
 ---
 
@@ -322,9 +322,62 @@ struct Pair[A, B] {
   flat 48-byte `Value` model means instantiations share one body with no
   runtime cost — generics are a static-safety feature only.
 - `map[K, V]` is natively generic. `Result` stays a builtin enum with
-  erased `any` payloads until M5 adds generic enums.
+  erased `any` payloads until generic enums arrive.
 - Methods on generic structs are not supported yet (declare a free
   function instead, e.g. `fn swap[A, B](p: Pair[A, B]) -> Pair[B, A]`).
+
+### 8.4 Traits and dynamic dispatch (M5)
+
+A **trait** names a set of methods a struct must provide, with optional
+**default implementations**:
+
+```
+trait Area {
+    fn area(self) -> float
+    fn describe(self) -> str {
+        return "shape"
+    }
+}
+
+struct Circle { r: float }
+
+impl Area for Circle {
+    fn area(self) -> float { return 3.14159 * self.r * self.r }
+}
+```
+
+Rules:
+
+- **Method syntax.** Trait and impl methods take `self` as their first
+  parameter; `self` is auto-inserted by the parser and callers omit it
+  (`d.area()` calls with `d` as `self`).
+- **Conformance is checked at the `impl`.** Missing methods
+  (MQ3003, unless the trait provides a default), parameter/return
+  signature mismatches (MQ3003), and arity mismatches (MQ4002) are
+  compile-time errors. Each trait/struct pair may have at most one impl
+  (MQ3002).
+- **Impl targets are same-file structs.** Dotted targets
+  (`impl Area for geom.Circle`) are a parse error — implement the trait
+  in the file that declares the struct.
+- **Trait objects** are erased struct values: `let d: Area = Circle{...}`
+  or a polymorphic array `let xs: [Area] = [c, s]`. Trait objects expose
+  only the trait's methods; field access is an error.
+- **Dynamic dispatch.** A call through a trait object
+  (`d.area()`, `x.area()` in a loop) resolves the method at runtime by
+  the receiver's concrete struct type (opcode `DYN_METHOD`), so
+  `[Area]` arrays mix implementations.
+- **Static dispatch via generic bounds.** A type parameter bound to a
+  trait (`fn render[T: Area](d: T) -> float`) allows trait-method calls
+  on `T`; every concrete argument must satisfy the bound at the call
+  site (MQ3003 with the missing method name otherwise). Method calls on
+  unbounded type parameters are errors with a fix hint ("add a trait
+  bound").
+- **Cross-module traits.** Modules can export traits, structs, and
+  impls; imported structs satisfy imported traits and dispatch works
+  across module boundaries (method globals are module-qualified, e.g.
+  `shapes.Circle.area`).
+- Trait default bodies are type-checked with `self` typed as the trait
+  object type.
 
 ---
 
@@ -377,6 +430,8 @@ status 70.
 | mark-sweep GC              | ✅ |    |
 | REPL, CLI, disassembler    | ✅ |    |
 | generics (fns + structs)  | ✅ |    |
+| traits + dynamic dispatch  | ✅ |    |
+| generic enums (`Result[T,E]`) | ❌ | ✅ |
 | concurrency                | ❌ | ✅ |
 | Unicode identifiers        | ❌ | ✅ |
 | maps `map[K]V`             | ✅ |    |
