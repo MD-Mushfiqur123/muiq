@@ -826,6 +826,9 @@ func (c *Checker) binaryResult(ex *ast.Binary, lt, rt Type) Type {
 		}
 		return TBool
 	case "==", "!=":
+		if isNumeric(lt) && isNumeric(rt) {
+			return TBool
+		}
 		if !typesCompatible(lt, rt, true) {
 			c.errorAt(CodeTypeMismatch, "cannot compare '"+lt.String()+"' with '"+rt.String()+"'", ex.OpPos)
 		}

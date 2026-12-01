@@ -342,6 +342,10 @@ func (c *Compiler) compileLocalStore(name string, line int) {
 }
 
 func (c *Compiler) emitConstInt(v int64, line int) {
+	if v >= -128 && v <= 127 {
+		c.emitOp1(OP_PUSH_I8, byte(int8(v)), line)
+		return
+	}
 	c.emitOp2(OP_PUSH_CONST, c.constInt(v), line)
 }
 

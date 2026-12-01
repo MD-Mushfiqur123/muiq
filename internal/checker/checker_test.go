@@ -491,3 +491,18 @@ func TestCheckerMapNilValueNoPanic(t *testing.T) {
 		}
 	}
 }
+
+func TestInferExprTypeBranches(t *testing.T) {
+	srcs := []string{
+		`fn main() { let g = fn() { return "s" }; let x: str = g() }`,
+		`fn main() { let g = fn() { return true }; let x: bool = g() }`,
+		`fn main() { let g = fn() { return nil }; g() }`,
+		`fn main() { let g = fn() { return 1 + 2 }; let x: int = g() }`,
+		`fn main() { let g = fn() { return 1.5 + 2 }; let x: float = g() }`,
+	}
+	for _, src := range srcs {
+		if errs := checkSrc(t, src); len(errs) != 0 {
+			t.Errorf("%s: unexpected errors %v", src, errs)
+		}
+	}
+}
