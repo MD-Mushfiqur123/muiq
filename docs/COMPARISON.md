@@ -1,7 +1,15 @@
-# muiq vs Monkey vs Tengo — deep breakdown
+# muiq vs clox vs Monkey vs Tengo — deep breakdown
 
-Reference projects, both in Go:
+Reference projects for this domain (from-scratch bytecode language
+implementations):
 
+- **clox**, the bytecode VM built in Robert Nystrom's *Crafting
+  Interpreters* — the canonical reference for this exact architecture
+  (hand-written scanner → Pratt parser → single-pass bytecode compiler →
+  stack VM → mark-sweep GC) and the most widely studied project in the
+  field. Production descendant: Lua's PUC implementation shares the same
+  design lineage (register VM, incremental GC) and is the industry
+  flagship for embedded language runtimes.
 - **Monkey**, the language built in Thorsten Ball's *Writing An
   Interpreter In Go* (tree-walking evaluator) and *Writing A Compiler In
   Go* (bytecode compiler + VM). Monkey is the most widely known
@@ -97,13 +105,45 @@ Summary (same machine, sequential runs, fib workload):
 muiq is the fastest of the three on the same workload while being the
 only one with a static checker and its own GC.
 
+## 0. The flagship: clox, line by line
+
+clox is the bar for "a bytecode VM, compiler, and GC built from scratch."
+Head-to-head against muiq:
+
+| clox component | clox does | muiq does |
+|----------------|-----------|-----------|
+| Scanner        | hand-written, single char lookahead | hand-written + error recovery (ILLEGAL tokens keep scanning), `\uXXXX` escapes, numeric `_`, block comments |
+| Parser         | Pratt expressions, recursive-descent statements, panic-mode sync | same design + multi-error reporting (continues past the first error), error cap, `{}` block/literal disambiguation |
+| Type checking  | none — dynamically typed, errors at runtime | bidirectional checker before compilation: name resolution, type rules, generics unification, trait conformance, match exhaustiveness |
+| Compiler       | single-pass, jump patching, constant pool | same, plus `for`-in desugaring, closure upvalue resolution, trait `DYN_METHOD` lowering, module-prefixed globals |
+| Dispatch       | C computed goto (direct threading) | Go switch; Go has no computed goto, so muiq uses a register-cached loop (frame/chunk/code/base/sp in locals) with inline fast paths for hot opcodes — the Go-idiomatic equivalent |
+| Values         | tagged union, NaN-boxing option | flat 48-byte `Value`; numbers/bools never allocate |
+| Strings        | **interned** in a hash set — equality is pointer compare | Go string values; equality is length-check + memcmp. Interning buys nothing in Go (the runtime already compares headers first); a deliberate, documented difference |
+| Hash table     | own open-addressing table, tombstones, 0.75 load | Go map for `map[K]V` and VM globals; correctness over reimplementation |
+| Closures       | upvalues open/closed, capture by reference | same Lua-style design, closed by copy on scope exit |
+| Classes        | classes, instances, methods, inheritance, `super` | structs + traits with dynamic dispatch (composition over inheritance — no fragile base class; trait objects are erased structs) |
+| GC             | mark-sweep, gray stack, `next_gc = bytes*2`, stress mode, logging | identical policy set, plus a fuzz corpus exercising it under stress mode |
+| Globals        | own hash table | indexed global slots (array indexing, no hashing per access) |
+| Runtime errors | line number, unwind | error codes (MQ1000–MQ6003), function-name stack traces, exit code 70 |
+| Tooling/tests  | disassembler, diff-test suite | disassembler + `check`/`lex`/`parse` stages + golden E2E/bytecode/error suites + native fuzzing + coverage-gated CI + reproducible benchmarks |
+
+Where clox is genuinely ahead: it is finished, edited, and battle-read by
+hundreds of thousands of readers, and C gives it control (direct
+threading, NaN-boxing, custom hash tables) that a Go host deliberately
+gives up. muiq's position is that its host gives back a checker, a
+module system, generics, and an engineering pipeline that clox the book
+does not attempt — and every clox VM/GC technique that transfers (gray
+stack, growth policy, stress mode, disassembly) is already in the tree.
+
 ## 5. Conclusion
 
-muiq matches the strongest Go-language references on the core
-interpreter-architecture path (lexer → parser → bytecode → stack VM) and
-exceeds both on static checking, memory management, tooling, testing
-discipline, and raw VM speed. Monkey remains simpler by design — it is a
-teaching text — and Tengo is the practical embedding choice, while muiq's
-goal is to be the stronger *artifact*: everything they teach and ship,
-plus the checker, GC, and engineering infrastructure that real language
-implementations need.
+muiq matches the strongest references in the field on the core
+interpreter-architecture path (lexer → parser → bytecode → stack VM →
+mark-sweep GC — the full clox spine, including the Crafting Interpreters
+GC policy set), exceeds Monkey and Tengo on static checking, memory
+management, tooling, testing discipline, and raw VM speed, and exceeds
+clox on the feature set a modern language needs (static checker, modules,
+generics, traits, enums/match, error codes with stack traces). What
+remains ahead of muiq is not architecture but maturity: years of
+battle-testing (clox/Lua), an embedding API (Tengo), and ecosystem scale.
+Those are roadmap items, not gaps in design.
