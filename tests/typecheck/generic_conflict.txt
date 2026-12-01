@@ -1,0 +1,11 @@
+fn max[T](a: T, b: T) -> T {
+    if a > b {
+        return a
+    }
+    return b
+}
+fn main() {
+    print(max(1, "x"))
+}
+---
+MQ3003: conflicting types for type parameter 'T': 'int' and 'str' (8:18)
