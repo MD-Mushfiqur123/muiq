@@ -369,8 +369,8 @@ outer:
 				}
 				b := &stack[sp-1]
 				a := &stack[sp-2]
+				var r bool
 				if a.K == KInt && b.K == KInt {
-					var r bool
 					switch op {
 					case compiler.OP_LT:
 						r = a.I < b.I
@@ -384,6 +384,40 @@ outer:
 						r = a.I == b.I
 					default:
 						r = a.I != b.I
+					}
+					stack[sp-2] = BoolValue(r)
+					sp--
+					f.IP++
+				} else if op == compiler.OP_EQ || op == compiler.OP_NEQ {
+					if a.K == b.K {
+						switch a.K {
+						case KStr:
+							r = a.S == b.S
+						case KObj:
+							r = a.Obj == b.Obj
+						case KFloat:
+							r = a.F == b.F
+						case KBool:
+							r = a.I == b.I
+						default:
+							r = true
+						}
+					} else if a.IsNumber() && b.IsNumber() {
+						r = a.AsFloat() == b.AsFloat()
+					}
+					stack[sp-2] = BoolValue(r != (op == compiler.OP_NEQ))
+					sp--
+					f.IP++
+				} else if a.K == KStr && b.K == KStr {
+					switch op {
+					case compiler.OP_LT:
+						r = a.S < b.S
+					case compiler.OP_LTE:
+						r = a.S <= b.S
+					case compiler.OP_GT:
+						r = a.S > b.S
+					default:
+						r = a.S >= b.S
 					}
 					stack[sp-2] = BoolValue(r)
 					sp--

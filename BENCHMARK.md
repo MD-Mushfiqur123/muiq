@@ -13,6 +13,7 @@ scripts in `bench/`.
 | `loop10m`   | 10M-iteration `while` loop: locals, jumps, int add/lt    |
 | `strconcat` | 50k string concatenations: heap strings, GC pressure     |
 | `arrfill`   | 1M `push` appends: array growth, heap allocation, GC     |
+| `iterarr`   | 1M-element array fill, then a `for`-in sum over it: `GET_INDEX`/iteration hot path |
 | `closure`   | 3M calls through a closure value: upvalue-free closure dispatch |
 
 Files live in `bench/workloads/*.muiq` and `bench/fib.muiq`.
@@ -62,6 +63,7 @@ December 2025 baseline, re-measured after the VM fast-path refactor.
 | loop10m    | ~0.47 s  |
 | strconcat  | ~0.31 s  |
 | arrfill    | ~0.52 s  |
+| iterarr    | ~0.5 s   |
 | closure 3M | ~0.20 s  |
 
 ### Optimizations that produced the current numbers
@@ -91,11 +93,28 @@ operand-stack traffic. Changes, in the order they landed:
    as a 1-byte signed immediate instead of a constant-pool index,
    removing a pool lookup and an operand fetch from the most common
    instruction in real programs.
+7. **Equality fast path (clox-parity round)**: `==`/`!=` and the order
+   comparisons gained an inline path for same-kind str/obj/float/bool
+   operands — string and reference equality no longer pay the `stepOne`
+   resync (function call + sp resync + outer-loop refetch). Measured
+   with the new Go benchmarks (`internal/vm/bench_test.go`, `make
+   bench`): string equality −21%, int equality −13% ns/op.
+8. **Tried and rejected, with data**: inlining `GET_INDEX`/`SET_INDEX`
+   (array+int), `LEN`, and `PUSH` into the hot loop measured **no gain**
+   — the opcode switch grew, degrading codegen for every other opcode,
+   and the 48-byte value copies dominate over the slow-path resync.
+   Reverted; the slow path remains for these opcodes. Lesson recorded
+   for future attempts: an inline fast path must beat the resync by
+   more than the dispatch cost it adds to all other opcodes.
 
 Combined: fib(30) went from ~0.41 s → ~0.19 s → **~0.12 s** (the fast
 path and `PUSH_I8` together another ~1.6x on top of round 1).
 
 ### Go-level micro benchmarks
 
-`make bench` runs the Go test benchmarks (compiler/VM unit-level) with
-`-benchmem`.
+`make bench` runs the Go test benchmarks with `-benchmem`. The VM suite
+(`internal/vm/bench_test.go`) covers the hot opcodes directly: array
+iteration (`BenchmarkArrayIter`), manual indexing
+(`BenchmarkManualIndex`), string equality (`BenchmarkStrEq`), and int
+equality (`BenchmarkIntEq`) — these are the arbiter for fast-path
+changes.
