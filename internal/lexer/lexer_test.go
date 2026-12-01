@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/mycreation-art/muiq/internal/testutil"
+	"github.com/MD-Mushfiqur123/muiq/internal/testutil"
 )
 
 type tokWant struct {
