@@ -15,6 +15,7 @@ const (
 	LET
 	FN
 	STRUCT
+	IMPORT
 	IF
 	ELSE
 	WHILE
@@ -76,6 +77,7 @@ var kindNames = map[Kind]string{
 	LET:       "let",
 	FN:        "fn",
 	STRUCT:    "struct",
+	IMPORT:    "import",
 	IF:        "if",
 	ELSE:      "else",
 	WHILE:     "while",
@@ -131,6 +133,7 @@ var keywords = map[string]Kind{
 	"let":    LET,
 	"fn":     FN,
 	"struct": STRUCT,
+	"import": IMPORT,
 	"if":     IF,
 	"else":   ELSE,
 	"while":  WHILE,

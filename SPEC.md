@@ -153,6 +153,7 @@ fn main() {
 | block       | `{ stmt... }` introduces a new scope            |
 | `fn` decl   | `fn name(params) -> T { }` (top level or nested)|
 | `struct` decl | `struct Name { field: Type, ... }`            |
+| `import`    | `import "math";` — top level only, see §8.1     |
 
 ## 7. Expressions and precedence
 
@@ -198,6 +199,28 @@ have the same type.
 - Map literals are `{k: v, ...}` in expression position; `m[k]` reads and
   `m[k] = v` writes.
 
+### 8.1 Modules and imports (M2)
+
+- `import "math";` loads `math.muiq` from the directory of the importing
+  file. The namespace is the import path's base name (`"lib/util"` →
+  `util`). Imports are top-level only; the REPL does not support them.
+- Members of a module are accessed through the namespace: functions
+  (`math.AreaOf(x)`), top-level values (`math.Pi`), and struct
+  construction (`math.Circle{r: 1.0}`).
+- **Export rule**: a declaration is exported when its name starts with
+  an uppercase letter; lowercase names are module-private and using
+  them is an error that names the fix ("capitalize the declaration to
+  export it").
+- A module is checked and compiled independently; its top-level
+  statements run once at import time before the importing program.
+  Imports are cached, so a diamond dependency initializes once.
+- Circular imports are a compile-time error (MQ6002); a missing module
+  file is MQ6001; a duplicate import is MQ6003.
+- v1 restrictions (planned removals in M4/M5): methods on structs
+  imported from another module cannot be called directly — export a
+  constructor/function instead; qualified names cannot appear in type
+  annotations.
+
 ---
 
 ## 9. Error model
@@ -241,11 +264,11 @@ status 70.
 | static types + inference   | ✅ |    |
 | closures / upvalues        | ✅ |    |
 | struct methods             | ✅ |    |
+| modules / imports          | ✅ |    |
 | for-in over ranges/arrays  | ✅ |    |
 | mark-sweep GC              | ✅ |    |
 | REPL, CLI, disassembler    | ✅ |    |
 | generics                   | ❌ | ✅ |
-| modules / imports          | ❌ | ✅ |
 | concurrency                | ❌ | ✅ |
 | Unicode identifiers        | ❌ | ✅ |
 | maps `map[K]V`             | ✅ |    |

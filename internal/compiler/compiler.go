@@ -1,6 +1,8 @@
 package compiler
 
 import (
+	"strings"
+
 	"github.com/mycreation-art/muiq/internal/ast"
 	"github.com/mycreation-art/muiq/internal/lexer"
 )
@@ -24,6 +26,7 @@ type Compiler struct {
 	globals map[string]int
 	structs map[string][]string
 	methods map[string]string
+	prefix  string
 	errs    []lexer.Error
 }
 
@@ -42,6 +45,10 @@ func (c *Compiler) SetGlobals(existing map[string]int) {
 		c.globals[k] = v
 	}
 }
+
+func (c *Compiler) SetPrefix(prefix string) { c.prefix = prefix }
+
+func (c *Compiler) Structs() map[string][]string { return c.structs }
 
 func (c *Compiler) Inherit(prev *Compiler) {
 	for k, v := range prev.structs {
@@ -91,9 +98,9 @@ func (c *Compiler) collectDecls(prog *ast.Program) {
 		case *ast.FnDecl:
 			if st.Receiver != nil {
 				recvName := receiverTypeName(st.Receiver)
-				c.methods[st.Name] = recvName + "." + st.Name
+				c.methods[st.Name] = c.globalKey(recvName + "." + st.Name)
 			} else {
-				c.globalIndex(st.Name)
+				c.globalIndex(c.globalKey(st.Name))
 			}
 		case *ast.StructDecl:
 			var names []string
@@ -215,6 +222,13 @@ func (c *Compiler) resolveUpvalue(name string) int {
 	return -1
 }
 
+func (c *Compiler) globalKey(name string) string {
+	if c.prefix != "" {
+		return c.prefix + "." + name
+	}
+	return name
+}
+
 func (c *Compiler) globalIndex(name string) int {
 	if idx, ok := c.globals[name]; ok {
 		return idx
@@ -229,10 +243,11 @@ func (c *Compiler) atTopLevel() bool { return len(c.stack) == 1 }
 func (c *Compiler) compileStmt(s ast.Stmt) {
 	line := c.pos(s)
 	switch st := s.(type) {
+	case *ast.ImportStmt:
 	case *ast.LetStmt:
 		c.compileExpr(st.Value)
 		if c.atTopLevel() && c.cur().scopeDepth == 0 {
-			idx := c.globalIndex(st.Name)
+			idx := c.globalIndex(c.globalKey(st.Name))
 			c.emitOp2(OP_STORE_GLOBAL, uint16(idx), line)
 			c.emit(OP_POP, line)
 		} else {
@@ -391,7 +406,7 @@ func (c *Compiler) compileFnDecl(st *ast.FnDecl) {
 	idx := c.compileFunction(name, params, st.Ret, st.Body)
 	c.emitOp2(OP_MAKE_CLOSURE, idx, line)
 	if c.atTopLevel() && c.cur().scopeDepth == 0 {
-		gi := c.globalIndex(name)
+		gi := c.globalIndex(c.globalKey(name))
 		c.emitOp2(OP_STORE_GLOBAL, uint16(gi), line)
 		c.emit(OP_POP, line)
 	} else {
@@ -500,6 +515,12 @@ func (c *Compiler) compileExpr(e ast.Expr) {
 		c.compileExpr(ex.Index)
 		c.emit(OP_GET_INDEX, line)
 	case *ast.Field:
+		if id, ok := ex.X.(*ast.Ident); ok {
+			if idx, gok := c.globals[id.Name+"."+ex.Name]; gok {
+				c.emitOp2(OP_LOAD_GLOBAL, uint16(idx), line)
+				return
+			}
+		}
 		c.compileExpr(ex.X)
 		c.emitOp1(OP_GET_FIELD, c.fieldOrdinal(ex), line)
 	case *ast.IfExpr:
@@ -541,6 +562,12 @@ func (c *Compiler) compileName(name string, line int, pos ast.Pos) {
 	if idx, ok := c.globals[name]; ok {
 		c.emitOp2(OP_LOAD_GLOBAL, uint16(idx), line)
 		return
+	}
+	if key := c.globalKey(name); key != name {
+		if idx, ok := c.globals[key]; ok {
+			c.emitOp2(OP_LOAD_GLOBAL, uint16(idx), line)
+			return
+		}
 	}
 	c.errorAt(CodeMissingDecl, "undefined variable '"+name+"'", pos)
 	c.emit(OP_NIL, line)
@@ -585,6 +612,12 @@ func (c *Compiler) compileAssign(ex *ast.Assign) {
 		if idx, ok := c.globals[t.Name]; ok {
 			c.emitOp2(OP_STORE_GLOBAL, uint16(idx), line)
 			return
+		}
+		if key := c.globalKey(t.Name); key != t.Name {
+			if idx, ok := c.globals[key]; ok {
+				c.emitOp2(OP_STORE_GLOBAL, uint16(idx), line)
+				return
+			}
 		}
 		c.errorAt(CodeMissingDecl, "undefined variable '"+t.Name+"'", t.IdPos)
 		c.emit(OP_POP, line)
@@ -687,7 +720,11 @@ func (c *Compiler) compileStructLit(ex *ast.StructLit) {
 	for _, f := range ex.Fields {
 		c.compileExpr(f.Value)
 	}
-	nameIdx := c.chunk().AddConst(Const{Kind: ConstStr, Str: ex.Name})
+	structName := ex.Name
+	if !strings.Contains(structName, ".") {
+		structName = c.globalKey(structName)
+	}
+	nameIdx := c.chunk().AddConst(Const{Kind: ConstStr, Str: structName})
 	c.emitOp2(OP_NEW_STRUCT, nameIdx, line)
 	c.chunk().WriteB(byte(len(ex.Fields)), line)
 }

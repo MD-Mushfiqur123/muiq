@@ -112,7 +112,7 @@ func (p *Parser) synchronize() {
 		case lexer.SEMICOLON:
 			p.advance()
 			return
-		case lexer.RBRACE, lexer.FN, lexer.STRUCT, lexer.LET, lexer.RETURN, lexer.IF, lexer.WHILE, lexer.FOR:
+		case lexer.RBRACE, lexer.FN, lexer.STRUCT, lexer.LET, lexer.RETURN, lexer.IF, lexer.WHILE, lexer.FOR, lexer.IMPORT:
 			return
 		}
 		p.advance()
@@ -132,6 +132,14 @@ func (p *Parser) parseStatement() (stmt ast.Stmt) {
 	switch p.cur().Kind {
 	case lexer.LET:
 		return p.parseLet()
+	case lexer.IMPORT:
+		p.error("import is only allowed at top level")
+		p.advance()
+		if p.cur().Kind == lexer.STRING {
+			p.advance()
+		}
+		p.match(lexer.SEMICOLON)
+		return &ast.ExprStmt{X: &ast.NilLit{LitPos: p.curPos()}}
 	case lexer.IF:
 		return p.parseIfStmt()
 	case lexer.WHILE:
@@ -160,9 +168,18 @@ func (p *Parser) parseDeclaration() ast.Stmt {
 		return p.parseFnDecl()
 	case lexer.STRUCT:
 		return p.parseStructDecl()
+	case lexer.IMPORT:
+		return p.parseImport()
 	default:
 		return p.parseStatement()
 	}
+}
+
+func (p *Parser) parseImport() ast.Stmt {
+	p.advance()
+	pathTok := p.expect(lexer.STRING, "module path string after 'import'")
+	p.match(lexer.SEMICOLON)
+	return &ast.ImportStmt{Path: pathTok.Lexeme, PathPos: ast.Pos{Line: pathTok.Line, Col: pathTok.Col}}
 }
 
 func (p *Parser) parseLet() ast.Stmt {
@@ -510,6 +527,14 @@ func (p *Parser) parsePostfix(e ast.Expr) ast.Expr {
 			p.advance()
 			f := p.expect(lexer.IDENT, "field name after '.'")
 			e = &ast.Field{X: e, Name: f.Lexeme, Pos: ast.Pos{Line: f.Line, Col: f.Col}}
+			if id, ok := e.(*ast.Field); ok {
+				if root, isIdent := id.X.(*ast.Ident); isIdent && p.cur().Kind == lexer.LBRACE && p.noStructLit == 0 {
+					lit := p.parseStructLit(f).(*ast.StructLit)
+					lit.Name = root.Name + "." + f.Lexeme
+					lit.Pos = root.IdPos
+					e = lit
+				}
+			}
 		default:
 			return e
 		}
