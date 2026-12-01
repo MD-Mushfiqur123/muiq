@@ -7,13 +7,13 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/mycreation-art/muiq/internal/ast"
-	"github.com/mycreation-art/muiq/internal/checker"
-	"github.com/mycreation-art/muiq/internal/compiler"
-	"github.com/mycreation-art/muiq/internal/lexer"
-	"github.com/mycreation-art/muiq/internal/module"
-	"github.com/mycreation-art/muiq/internal/parser"
-	"github.com/mycreation-art/muiq/internal/vm"
+	"github.com/MD-Mushfiqur123/muiq/internal/ast"
+	"github.com/MD-Mushfiqur123/muiq/internal/checker"
+	"github.com/MD-Mushfiqur123/muiq/internal/compiler"
+	"github.com/MD-Mushfiqur123/muiq/internal/lexer"
+	"github.com/MD-Mushfiqur123/muiq/internal/module"
+	"github.com/MD-Mushfiqur123/muiq/internal/parser"
+	"github.com/MD-Mushfiqur123/muiq/internal/vm"
 )
 
 const versionString = "muiq 1.0.0-draft (language v1)"

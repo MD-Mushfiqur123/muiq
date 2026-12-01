@@ -4,9 +4,9 @@ import (
 	"os"
 	"testing"
 
-	"github.com/mycreation-art/muiq/internal/checker"
-	"github.com/mycreation-art/muiq/internal/compiler"
-	"github.com/mycreation-art/muiq/internal/vm"
+	"github.com/MD-Mushfiqur123/muiq/internal/checker"
+	"github.com/MD-Mushfiqur123/muiq/internal/compiler"
+	"github.com/MD-Mushfiqur123/muiq/internal/vm"
 )
 
 func TestCrossModuleTrait(t *testing.T) {

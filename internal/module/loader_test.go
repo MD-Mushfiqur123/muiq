@@ -5,12 +5,12 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/mycreation-art/muiq/internal/ast"
-	"github.com/mycreation-art/muiq/internal/checker"
-	"github.com/mycreation-art/muiq/internal/compiler"
-	"github.com/mycreation-art/muiq/internal/lexer"
-	"github.com/mycreation-art/muiq/internal/parser"
-	"github.com/mycreation-art/muiq/internal/vm"
+	"github.com/MD-Mushfiqur123/muiq/internal/ast"
+	"github.com/MD-Mushfiqur123/muiq/internal/checker"
+	"github.com/MD-Mushfiqur123/muiq/internal/compiler"
+	"github.com/MD-Mushfiqur123/muiq/internal/lexer"
+	"github.com/MD-Mushfiqur123/muiq/internal/parser"
+	"github.com/MD-Mushfiqur123/muiq/internal/vm"
 )
 
 func parseMain(t *testing.T, src string) *ast.Program {

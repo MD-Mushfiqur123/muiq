@@ -6,10 +6,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mycreation-art/muiq/internal/ast"
-	"github.com/mycreation-art/muiq/internal/lexer"
-	"github.com/mycreation-art/muiq/internal/parser"
-	"github.com/mycreation-art/muiq/internal/testutil"
+	"github.com/MD-Mushfiqur123/muiq/internal/ast"
+	"github.com/MD-Mushfiqur123/muiq/internal/lexer"
+	"github.com/MD-Mushfiqur123/muiq/internal/parser"
+	"github.com/MD-Mushfiqur123/muiq/internal/testutil"
 )
 
 func checkSrc(t *testing.T, src string) []string {
