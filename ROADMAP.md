@@ -27,15 +27,18 @@ traits, stdlib, concurrency, formatter/LSP, package ecosystem.
 - Later in M1: string methods (`s.upper()`, `s.split(",")`), math
   builtins, and `str`/`int` conversion builtins — the seed of a stdlib.
 
-### M2 — Modules and imports
+### M2 — Modules and imports (shipped)
 
-- One directory = one package; `import "math"` resolves to a local
-  package or a stdlib package.
-- Exported = capital-letter initial (like Go); unexported helpers stay
-  package-private.
-- Separate compilation: cache checked+compiled packages, `muiq build`
-  produces a single bytecode bundle.
-- Cycles are a compile error; `muiq mod init` writes `muiq.mod`.
+- ✅ `import "math"` resolves `math.muiq` next to the importing file;
+  namespace = base name.
+- ✅ Exported = capital-letter initial; unexported helpers stay
+  module-private with a pointed error message.
+- ✅ Independent check + compile per module; init chunks run once in
+  dependency order (diamond imports initialize once); cycles are
+  MQ6002 compile errors; missing module MQ6001; duplicate import
+  MQ6003. Qualified struct literals (`math.Circle{r: 1.0}`) work.
+- Next: `muiq mod init` + `muiq.mod` manifests, stdlib search path,
+  `muiq build` bytecode bundles, qualified type annotations.
 
 ### M3 — Sum types and error handling
 
@@ -54,6 +57,8 @@ traits, stdlib, concurrency, formatter/LSP, package ecosystem.
   no runtime generics overhead.
 - `map[K]V` and `Result[T, E]` become library types instead of
   compiler magic.
+- Removes the M2 v1 restrictions: cross-module method calls and
+  qualified type annotations.
 
 ### M5 — Traits and dynamic dispatch
 

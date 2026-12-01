@@ -1,18 +1,24 @@
 # muiq
 
-**A small language, built to teach how languages are built.**
+**A statically-typed language with its own compiler, VM, and GC — growing into a full general-purpose language.**
 
 [![CI](https://github.com/mycreation-art/muiq/actions/workflows/ci.yml/badge.svg)](https://github.com/mycreation-art/muiq/actions/workflows/ci.yml)
 [![Go Report Card](https://goreportcard.com/badge/github.com/mycreation-art/muiq)](https://goreportcard.com/report/github.com/mycreation-art/muiq)
 
 Muiq is a statically-typed scripting language with a hand-written lexer, a
 Pratt parser, a type checker, a bytecode compiler, a stack-based VM, and its
-own mark-and-sweep garbage collector — written from scratch in Go.
+own mark-and-sweep garbage collector — written from scratch in Go. It ships
+struct methods, modules, maps, closures, and a REPL; the [roadmap](ROADMAP.md)
+adds generics, enums + pattern matching, traits, a stdlib, and concurrency.
 
 ```muiq
 struct Point {
     x: int,
     y: int,
+}
+
+fn (p Point) sum() -> int {
+    return p.x + p.y
 }
 
 fn fib(n: int) -> int {
@@ -33,6 +39,10 @@ fn main() {
     }
 }
 ```
+
+Modules: `import "math";` loads `math.muiq` from the same directory;
+uppercase names are exported and used as `math.AreaOf(2.0)`, `math.Pi`,
+`math.Circle{r: 1.0}`.
 
 ## Install
 

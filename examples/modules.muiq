@@ -1,0 +1,12 @@
+// Modules: import "strutil" loads strutil.muiq from this directory.
+// Uppercase names are exported (Shout, Loud, Wrap); lowercase ones
+// (quiet) are module-private.
+
+import "strutil";
+
+fn main() {
+    print(strutil.Shout("hello"));
+    print(strutil.Loud("hi"));
+    let w = strutil.Wrap{s: "ab"};
+    print(w.s);
+}
