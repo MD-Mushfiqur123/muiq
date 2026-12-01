@@ -478,6 +478,12 @@ func (c *Compiler) compileExpr(e ast.Expr) {
 			c.compileExpr(el)
 		}
 		c.emitOp2(OP_NEW_ARRAY, uint16(len(ex.Elems)), line)
+	case *ast.MapLit:
+		for i := range ex.Keys {
+			c.compileExpr(ex.Keys[i])
+			c.compileExpr(ex.Values[i])
+		}
+		c.emitOp2(OP_NEW_MAP, uint16(len(ex.Keys)), line)
 	case *ast.StructLit:
 		c.compileStructLit(ex)
 	case *ast.FnExpr:
@@ -588,6 +594,27 @@ func (c *Compiler) compileCall(ex *ast.Call) {
 	if id, ok := ex.Callee.(*ast.Ident); ok && id.Name == "len" && len(ex.Args) == 1 {
 		c.compileExpr(ex.Args[0])
 		c.emit(OP_LEN, line)
+		return
+	}
+	if id, ok := ex.Callee.(*ast.Ident); ok && len(ex.Args) == 1 {
+		switch id.Name {
+		case "first", "last", "rest":
+			c.compileExpr(ex.Args[0])
+			switch id.Name {
+			case "first":
+				c.emit(OP_FIRST, line)
+			case "last":
+				c.emit(OP_LAST, line)
+			case "rest":
+				c.emit(OP_REST, line)
+			}
+			return
+		}
+	}
+	if id, ok := ex.Callee.(*ast.Ident); ok && id.Name == "push" && len(ex.Args) == 2 {
+		c.compileExpr(ex.Args[0])
+		c.compileExpr(ex.Args[1])
+		c.emit(OP_PUSH, line)
 		return
 	}
 	if fld, ok := ex.Callee.(*ast.Field); ok {

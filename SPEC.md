@@ -49,6 +49,7 @@ only on function signatures and struct declarations.
 | `bool`  | `true` / `false`                             |
 | `str`   | Immutable UTF-8 string                       |
 | arrays  | `int[]`, `str[]`, `Foo[]`, ... (1-D in v1)   |
+| maps    | `map[K]V` where `K` is `int`, `str`, or `bool` |
 | `nil`   | The type of the literal `nil`                |
 | struct  | Nominal, declared with `struct`              |
 
@@ -61,6 +62,14 @@ only on function signatures and struct declarations.
 - Conditions (`if`, `while`, ternary) must be `bool` — no truthiness.
 - `bool` operations are short-circuiting (`&&`, `||`).
 - Function types are written `fn(int, int) -> int`.
+- Map keys must be `int`, `str`, or `bool`; all keys and values in a map
+  literal must share one key type and one value type. An empty map literal
+  needs an annotation (`let m: map[str]int = {};`).
+- Reading a missing map key is a runtime error (`MQ5002`); writing any key
+  is allowed.
+- `==`/`!=` on arrays, maps, and structs compare by reference identity;
+  strings compare by value. Order comparisons (`<` `<=` `>` `>=`) work on
+  numbers and on two `str` values (lexicographic, byte-wise).
 
 ### 3.3 v1 type features NOT included
 
@@ -160,7 +169,7 @@ From lowest to highest binding power:
 | 7     | `*` `/` `%`              | left          |
 | 8     | unary `-` `!`            | prefix        |
 | 9     | call `f(x)`, index `a[i]`, field `s.f` | left |
-| 10    | literals, `(expr)`, if-expressions, array/struct literals | primary |
+| 10    | literals, `(expr)`, if-expressions, array/struct/map literals | primary |
 
 If-expressions: `if cond { a } else { b }` used as a value; both branches must
 have the same type.
@@ -175,7 +184,12 @@ have the same type.
 - All functions are checked for arity and argument types at the call site.
 - `main()` is the program entry point.
 - Recursion (including mutual recursion) is supported.
-- Builtins in v1: `print(x)`, `len(x)`, `gc.collect()`.
+- Builtins in v1: `print(x)`, `len(x)`, `gc.collect()`, and the array
+  builtins `first(xs)` (first element), `last(xs)` (last element),
+  `rest(xs)` (all but first, new array), `push(xs, v)` (append, mutates
+  and returns the array).
+- Map literals are `{k: v, ...}` in expression position; `m[k]` reads and
+  `m[k] = v` writes.
 
 ---
 
@@ -226,7 +240,8 @@ status 70.
 | modules / imports          | ❌ | ✅ |
 | concurrency                | ❌ | ✅ |
 | Unicode identifiers        | ❌ | ✅ |
-| string methods / maps      | ❌ | ✅ |
+| maps `map[K]V`             | ✅ |    |
+| string methods             | ❌ | ✅ |
 | generational GC            | ❌ | ✅ |
 | WebAssembly playground     | ❌ | ✅ |
 

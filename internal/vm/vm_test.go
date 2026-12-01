@@ -550,3 +550,76 @@ func TestVMOperandTypePanic(t *testing.T) {
 		t.Errorf("error should name operand kinds: %v", err)
 	}
 }
+
+func TestVMMapsAndBuiltins(t *testing.T) {
+	runExpect(t, `fn main() {
+    let m = {"a": 1, "b": 2}
+    print(m["a"])
+    print(m["b"])
+    m["c"] = 3
+    print(m["c"])
+    print(len(m))
+    print(m)
+}`, "1\n2\n3\n3\n{a: 1, b: 2, c: 3}\n")
+
+	runExpect(t, `fn main() {
+    let n = {10: "ten", 5: "five"}
+    print(n[5])
+    print(len(n))
+    let e: map[int]int = {}
+    print(len(e))
+}`, "five\n2\n0\n")
+
+	runExpect(t, `fn main() {
+    let xs = [1, 2, 3]
+    print(first(xs))
+    print(last(xs))
+    print(rest(xs))
+    push(xs, 4)
+    print(xs)
+    print(len(xs))
+}`, "1\n3\n[2, 3]\n[1, 2, 3, 4]\n4\n")
+
+	runExpect(t, `fn main() {
+    print(first([true]))
+    print("a" < "b")
+    print("b" >= "a")
+    print("x" == "x")
+}`, "true\ntrue\ntrue\ntrue\n")
+
+	runExpect(t, `fn main() {
+    let counts = {"hits": 0}
+    counts["hits"] = counts["hits"] + 1
+    counts["hits"] = counts["hits"] + 1
+    print(counts["hits"])
+}`, "2\n")
+}
+
+func TestVMGCStressMaps(t *testing.T) {
+	t.Setenv("MYLANG_GC_STRESS", "1")
+	runExpect(t, `fn main() {
+    let m = {"a": [1, 2]}
+    let i = 0
+    while i < 20 {
+        m["a"] = [i, i + 1]
+        i = i + 1
+    }
+    print(m["a"])
+    print(len(m))
+}`, "[19, 20]\n1\n")
+}
+
+func TestVMBuiltinErrors(t *testing.T) {
+	_, err := runPipeline(t, "fn main() { print(first([])) }")
+	if err == nil || !strings.Contains(err.Error(), "first expects a non-empty array") {
+		t.Errorf("first empty: %v", err)
+	}
+	_, err = runPipeline(t, "fn main() { print(last([])) }")
+	if err == nil || !strings.Contains(err.Error(), "last expects a non-empty array") {
+		t.Errorf("last empty: %v", err)
+	}
+	_, err = runPipeline(t, `fn main() { print("abc"[99]) }`)
+	if err == nil || !strings.Contains(err.Error(), "out of range") {
+		t.Errorf("string OOB: %v", err)
+	}
+}

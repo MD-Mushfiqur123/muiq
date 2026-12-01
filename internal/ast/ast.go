@@ -27,12 +27,14 @@ const (
 	TypeSimple TypeKind = iota
 	TypeArray
 	TypeFunc
+	TypeMap
 )
 
 type TypeAnn struct {
 	Kind   TypeKind
 	Name   string
 	Elem   *TypeAnn
+	Key    *TypeAnn
 	Params []*TypeAnn
 	Ret    *TypeAnn
 	Pos    Pos
@@ -42,6 +44,8 @@ func (t *TypeAnn) Position() Pos { return t.Pos }
 
 func (t *TypeAnn) String() string {
 	switch t.Kind {
+	case TypeMap:
+		return "map[" + t.Key.String() + "]" + t.Elem.String()
 	case TypeArray:
 		return t.Elem.String() + "[]"
 	case TypeFunc:
@@ -294,6 +298,15 @@ type KVField struct {
 	Value Expr
 	Pos   Pos
 }
+
+type MapLit struct {
+	Keys   []Expr
+	Values []Expr
+	Pos    Pos
+}
+
+func (e *MapLit) Position() Pos { return e.Pos }
+func (e *MapLit) exprNode()     {}
 
 type StructLit struct {
 	Name   string

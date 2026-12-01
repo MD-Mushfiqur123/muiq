@@ -24,6 +24,10 @@ fn main() {
     let p = Point { x: 1, y: 2 };
     print(p.x + p.y);
 
+    let counts: map[str]int = {"a": 1};
+    counts["b"] = 2;
+    print(len(counts) + counts["a"] + counts["b"]);
+
     for i in 0..10 {
         print(fib(i));
     }
@@ -58,7 +62,8 @@ source ──lexer──▶ tokens ──parser──▶ AST ──checker──
 ```
 
 See [SPEC.md](SPEC.md) for the language specification,
-[GRAMMAR.ebnf](GRAMMAR.ebnf) for the grammar, and
+[GRAMMAR.ebnf](GRAMMAR.ebnf) for the grammar,
+[BENCHMARK.md](BENCHMARK.md) for benchmark methodology and results, and
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for how the implementation fits
 together.
 

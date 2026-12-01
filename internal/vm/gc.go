@@ -69,6 +69,16 @@ func (vm *VM) allocObj(kind ObjKind) *Obj {
 	return o
 }
 
+func (vm *VM) newMapObj(n int) *Obj {
+	o := vm.allocObj(OMap)
+	o.Map = make(map[Value]Value, n)
+	return o
+}
+
+func validMapKey(v Value) bool {
+	return v.K == KInt || v.K == KStr || v.K == KBool
+}
+
 func (vm *VM) newArrayObj(n int) *Obj {
 	vm.gc.bytesAllocated += n * 16
 	o := vm.allocObj(OArr)
@@ -116,6 +126,11 @@ func (vm *VM) blacken(o *Obj) {
 	case OStruct:
 		for _, f := range o.Fields {
 			vm.markValue(f)
+		}
+	case OMap:
+		for k, v := range o.Map {
+			vm.markValue(k)
+			vm.markValue(v)
 		}
 	case OClosure:
 		for _, uv := range o.Clo.Upvals {
