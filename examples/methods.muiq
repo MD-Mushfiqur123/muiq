@@ -1,0 +1,31 @@
+// Struct methods in muiq: value receivers, method calls, chaining.
+// Methods are declared with `fn (recv Type) name(params) -> ret`.
+// The receiver is a copy — mutations inside a method do not
+// affect the caller's struct.
+
+struct Point { x: int, y: int }
+
+fn (p Point) sum() -> int {
+    return p.x + p.y
+}
+
+fn (p Point) scaled(k: int) -> Point {
+    return Point{x: p.x * k, y: p.y * k}
+}
+
+fn (p Point) quadrant() -> str {
+    if p.x >= 0 && p.y >= 0 { return "I" }
+    if p.x < 0 && p.y >= 0 { return "II" }
+    if p.x < 0 && p.y < 0 { return "III" }
+    return "IV"
+}
+
+fn main() {
+    let origin = Point{x: 3, y: 4}
+    print(origin.sum())
+    print(origin.scaled(10).sum())
+    print(origin.quadrant())
+
+    let flipped = Point{x: -1, y: 5}
+    print(flipped.quadrant())
+}

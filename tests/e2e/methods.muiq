@@ -1,0 +1,23 @@
+struct Counter { n: int, tag: str }
+
+fn (c Counter) doubled() -> int {
+    return c.n * 2
+}
+
+fn (c Counter) bumped(by: int) -> Counter {
+    return Counter{n: c.n + by, tag: c.tag}
+}
+
+fn (c Counter) label() -> str {
+    return c.tag + "!"
+}
+
+fn main() {
+    let c = Counter{n: 21, tag: "value"}
+    print(c.doubled())
+    print(c.bumped(9).doubled())
+    print(c.label())
+    let d = c.bumped(1)
+    print(d.n)
+    print(c.n)
+}

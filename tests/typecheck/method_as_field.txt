@@ -1,0 +1,12 @@
+struct Box { v: int }
+
+fn (b Box) twice() -> int { return b.v * 2 }
+
+fn main() {
+    let b = Box{v: 4}
+    let f = b.twice
+    print(f)
+}
+
+---
+MQ3001: struct 'Box' has no field 'twice' but has a method — call it as 'recv.twice(...)' (7:15)
