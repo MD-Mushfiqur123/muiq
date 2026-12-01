@@ -1,0 +1,6 @@
+fn main() {
+    let m = {"a": 1}
+    m[[1]] = 2
+}
+---
+MQ3003: map key must be 'str', got 'int[]' (3:7)

@@ -1,0 +1,4 @@
+bin/
+coverage.out
+*.muiqc
+.DS_Store

@@ -1,0 +1,31 @@
+fn main() {
+    let scores: map[str]int = {"alice": 90, "bob": 85}
+    print(scores["alice"])
+    scores["carol"] = 78
+    print(scores["carol"])
+    print(len(scores))
+
+    let byId = {1: "one", 10: "ten"}
+    print(byId[10])
+    print(len(byId))
+
+    let flags = {true: "yes", false: "no"}
+    print(flags[false])
+
+    let nested = {"xs": [1, 2]}
+    print(nested["xs"])
+
+    print(first([7, 8, 9]))
+    print(last([7, 8, 9]))
+    print(rest([7, 8, 9]))
+    print(len(rest([7, 8, 9])))
+
+    let xs = [1]
+    push(xs, 2)
+    push(xs, 3)
+    print(xs)
+
+    print("apple" < "banana")
+    print("b" > "a")
+    print("same" == "same")
+}

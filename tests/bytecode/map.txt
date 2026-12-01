@@ -1,0 +1,32 @@
+fn main() {
+    let m = {"a": 1}
+    m["b"] = 2
+    print(m["a"] + m["b"])
+}
+---
+== function <script> (arity 0, locals 1, upvals 0) ==
+0000  MAKE_CLOSURE         0  fn main
+== function main (arity 0, locals 2, upvals 0) ==
+0000  PUSH_CONST           0  str "a"
+0003  PUSH_CONST           1  int 1
+0006  NEW_MAP              1
+0009  LOAD_LOCAL           1
+0011  PUSH_CONST           2  str "b"
+0014  PUSH_CONST           3  int 2
+0017  SET_INDEX       
+0018  POP             
+0019  LOAD_LOCAL           1
+0021  PUSH_CONST           0  str "a"
+0024  GET_INDEX       
+0025  LOAD_LOCAL           1
+0027  PUSH_CONST           2  str "b"
+0030  GET_INDEX       
+0031  ADD             
+0032  PRINT           
+0033  POP             
+0034  NIL             
+0035  RETURN          
+0003  STORE_GLOBAL         0
+0006  POP             
+0007  NIL             
+0008  RETURN          

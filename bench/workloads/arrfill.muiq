@@ -1,0 +1,9 @@
+fn main() {
+    let a = []
+    let i = 0
+    while i < 1000000 {
+        push(a, i)
+        i = i + 1
+    }
+    print(len(a))
+}

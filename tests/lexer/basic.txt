@@ -1,0 +1,13 @@
+let x = 1
+print(x)
+---
+let at 1:1
+IDENT "x" at 1:5
+= at 1:7
+INT "1" at 1:9
+; at 1:10
+IDENT "print" at 2:1
+( at 2:6
+IDENT "x" at 2:7
+) at 2:8
+EOF at 2:9

@@ -1,0 +1,7 @@
+struct Point { x: int, y: int }
+fn main() {
+    let p = Point{x: 3, y: 4}
+    print(p.x * p.x + p.y * p.y)
+    p.x = 30
+    print(p.x)
+}

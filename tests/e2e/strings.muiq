@@ -1,0 +1,7 @@
+fn main() {
+    let s = "muiq"
+    print(s)
+    print("len: " + "4")
+    print(s[0])
+    print(len("hello"))
+}

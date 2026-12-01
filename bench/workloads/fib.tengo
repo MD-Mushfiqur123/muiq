@@ -1,0 +1,8 @@
+// Tengo equivalent of bench/fib.muiq — same workload for cross-VM comparison.
+// Run with the Tengo CLI: tengo-cli bench/workloads/fib.tengo
+// (bench/run.sh generates its own copy with the requested N via TENGO_BIN.)
+fib := func(n) {
+	if n < 2 { return n }
+	return fib(n-1) + fib(n-2)
+}
+fib(30)
