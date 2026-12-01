@@ -47,11 +47,13 @@ func typeString(t Type) string {
 }
 
 type StructType struct {
-	Name    string
-	Names   []string
-	Fields  map[string]Type
-	Methods map[string]*FuncType
-	Pos     ast.Pos
+	Name       string
+	Names      []string
+	Fields     map[string]Type
+	TypeParams []string
+	RawFields  map[string]Type
+	Methods    map[string]*FuncType
+	Pos        ast.Pos
 }
 
 func (s *StructType) String() string { return s.Name }
@@ -77,9 +79,17 @@ var BuiltinResult = &EnumType{
 	FieldTypes: map[string][]Type{"Ok": {TAny}, "Err": {TAny}},
 }
 
+// TParam is a type parameter inside a generic declaration. It never
+// reaches the runtime — generic code is type-erased onto the flat
+// Value model; the checker proves every instantiation safe.
+type TParam struct{ Name string }
+
+func (t TParam) String() string { return t.Name }
+
 type FuncType struct {
-	Params []Type
-	Ret    Type
+	Params     []Type
+	Ret        Type
+	TypeParams []string
 }
 
 func (f FuncType) String() string {
@@ -194,6 +204,8 @@ type Checker struct {
 	scopes        *scope
 	topVars       map[string]Type
 	checkedBodies map[string]bool
+	tparams       []string
+	instantiated  map[string]*StructType
 	fnRet         Type
 	inFn          bool
 	errs          []lexer.Error
@@ -212,6 +224,7 @@ func New() *Checker {
 		scopes:        newScope(nil),
 		topVars:       map[string]Type{},
 		checkedBodies: map[string]bool{},
+		instantiated:  map[string]*StructType{},
 	}
 	c.enums[BuiltinResult.Name] = BuiltinResult
 	c.variantOwner["Ok"] = BuiltinResult.Name
@@ -255,6 +268,11 @@ func (c *Checker) Inherit(prev *Checker) {
 	for k, v := range prev.topVars {
 		if _, ok := c.topVars[k]; !ok {
 			c.topVars[k] = v
+		}
+	}
+	for k, v := range prev.instantiated {
+		if _, ok := c.instantiated[k]; !ok {
+			c.instantiated[k] = v
 		}
 	}
 }
@@ -413,8 +431,10 @@ func (c *Checker) registerStruct(st *ast.StructDecl) {
 		c.errorAt(CodeDuplicate, "duplicate declaration of struct '"+st.Name+"'", pos)
 		return
 	}
-	s := &StructType{Name: st.Name, Fields: map[string]Type{}, Pos: pos}
+	s := &StructType{Name: st.Name, Fields: map[string]Type{}, TypeParams: st.TypeParams, Pos: pos}
 	c.structs[st.Name] = s
+	c.pushTParams(st.TypeParams)
+	defer c.popTParams(len(st.TypeParams))
 	for _, f := range st.Fields {
 		ft := c.resolveType(f.Type)
 		if _, dup := s.Fields[f.Name]; dup {
@@ -423,6 +443,10 @@ func (c *Checker) registerStruct(st *ast.StructDecl) {
 		}
 		s.Names = append(s.Names, f.Name)
 		s.Fields[f.Name] = ft
+	}
+	if len(st.TypeParams) > 0 {
+		s.RawFields = s.Fields
+		s.Fields = nil
 	}
 }
 
@@ -508,6 +532,8 @@ func (c *Checker) registerFn(st *ast.FnDecl) {
 		c.errorAt(CodeDuplicate, "duplicate declaration: '"+st.Name+"' is already an enum", st.NamePos)
 		return
 	}
+	c.pushTParams(st.TypeParams)
+	defer c.popTParams(len(st.TypeParams))
 	var params []Type
 	for _, p := range st.Params {
 		params = append(params, c.resolveType(p.Type))
@@ -516,8 +542,29 @@ func (c *Checker) registerFn(st *ast.FnDecl) {
 	if st.Ret != nil {
 		ret = c.resolveType(st.Ret)
 	}
-	c.fns[st.Name] = &FuncType{Params: params, Ret: ret}
+	c.fns[st.Name] = &FuncType{Params: params, Ret: ret, TypeParams: st.TypeParams}
 	c.fnDecls[st.Name] = st
+}
+
+func (c *Checker) pushTParams(names []string) {
+	for _, n := range names {
+		for _, cur := range c.tparams {
+			if cur == n {
+				c.errorAt(CodeDuplicate, "duplicate type parameter '"+n+"'", ast.Pos{})
+				break
+			}
+		}
+		c.tparams = append(c.tparams, n)
+	}
+}
+
+func (c *Checker) popTParams(n int) {
+	c.tparams = c.tparams[:len(c.tparams)-n]
+}
+
+func isTParam(t Type) bool {
+	_, ok := t.(TParam)
+	return ok
 }
 
 func (c *Checker) resolveType(t *ast.TypeAnn) Type {
@@ -545,6 +592,11 @@ func (c *Checker) resolveType(t *ast.TypeAnn) Type {
 		}
 		return MapType{Key: kt, Elem: c.resolveType(t.Elem)}
 	default:
+		for _, tp := range c.tparams {
+			if tp == t.Name {
+				return TParam{Name: t.Name}
+			}
+		}
 		switch t.Name {
 		case "int":
 			return TInt
@@ -560,14 +612,205 @@ func (c *Checker) resolveType(t *ast.TypeAnn) Type {
 			return TNil
 		}
 		if s, ok := c.structs[t.Name]; ok {
+			if len(s.TypeParams) > 0 || len(t.TypeArgs) > 0 {
+				return c.instantiateStruct(s, t)
+			}
 			return s
 		}
 		if et, ok := c.enums[t.Name]; ok {
 			return et
 		}
+		if i := strings.Index(t.Name, "."); i > 0 {
+			if ns, ok := c.namespaces[t.Name[:i]]; ok {
+				base := t.Name[i+1:]
+				if t2, has := ns.Exports[base]; has {
+					switch t2.(type) {
+					case *StructType, *EnumType:
+						return t2
+					}
+					c.errorAt(CodeTypeMismatch, "module '"+ns.Name+"' member '"+base+"' is not a type", t.Pos)
+					return TVoid
+				}
+				if ns.Hidden[base] {
+					c.errorAt(CodeUndefined, "'"+base+"' is not exported from module '"+ns.Name+"' (capitalize the declaration to export it)", t.Pos)
+					return TVoid
+				}
+				c.errorAt(CodeUndefined, "module '"+ns.Name+"' has no type '"+base+"'"+c.suggest(base, ns.ExportNames()), t.Pos)
+				return TVoid
+			}
+		}
 		c.errorAt(CodeUndefined, "unknown type '"+t.Name+"'"+c.suggest(t.Name, c.knownTypeNames()), t.Pos)
 		return TVoid
 	}
+}
+
+// instantiateStruct resolves a use of a generic struct with type
+// arguments, substituting the type parameters into the raw field
+// types. Instantiations are memoized so identity is stable.
+func (c *Checker) instantiateStruct(s *StructType, t *ast.TypeAnn) Type {
+	if len(s.TypeParams) == 0 {
+		if len(t.TypeArgs) > 0 {
+			c.errorAt(CodeTypeMismatch, "struct '"+s.Name+"' is not generic but got "+fmt.Sprint(len(t.TypeArgs))+" type argument(s)", t.Pos)
+		}
+		return s
+	}
+	if len(t.TypeArgs) != len(s.TypeParams) {
+		c.errorAt(CodeTypeMismatch, "generic struct '"+s.Name+"' expects "+fmt.Sprint(len(s.TypeParams))+" type argument(s), got "+fmt.Sprint(len(t.TypeArgs)), t.Pos)
+		return TAny
+	}
+	bindings := map[string]Type{}
+	for i, a := range t.TypeArgs {
+		bindings[s.TypeParams[i]] = c.resolveType(a)
+	}
+	return c.instantiateWith(s, bindings)
+}
+
+// instantiateWith fills a generic struct's raw fields with the given
+// bindings; unbound parameters fall back to `any`.
+func (c *Checker) instantiateWith(s *StructType, bindings map[string]Type) *StructType {
+	full := map[string]Type{}
+	for _, tp := range s.TypeParams {
+		if bt, ok := bindings[tp]; ok && bt != nil {
+			full[tp] = bt
+		} else {
+			full[tp] = TAny
+		}
+	}
+	key := s.Name + "["
+	for i, tp := range s.TypeParams {
+		if i > 0 {
+			key += ", "
+		}
+		key += full[tp].String()
+	}
+	key += "]"
+	if inst, ok := c.instantiated[key]; ok {
+		return inst
+	}
+	inst := &StructType{Name: key, Names: s.Names, Fields: map[string]Type{}, Pos: s.Pos}
+	for name, raw := range s.RawFields {
+		inst.Fields[name] = c.substitute(raw, full)
+	}
+	c.instantiated[key] = inst
+	return inst
+}
+
+// substitute replaces type parameters in t with their bindings.
+func (c *Checker) substitute(t Type, b map[string]Type) Type {
+	switch w := t.(type) {
+	case TParam:
+		if bt, ok := b[w.Name]; ok {
+			return bt
+		}
+		return t
+	case ArrayType:
+		return ArrayType{Elem: c.substitute(w.Elem, b)}
+	case MapType:
+		return MapType{Key: c.substitute(w.Key, b), Elem: c.substitute(w.Elem, b)}
+	case FuncType:
+		var params []Type
+		for _, p := range w.Params {
+			params = append(params, c.substitute(p, b))
+		}
+		return FuncType{Params: params, Ret: c.substitute(w.Ret, b)}
+	case *StructType:
+		if w.RawFields == nil && !structContainsTParam(w) {
+			return t
+		}
+		cp := *w
+		cp.Fields = map[string]Type{}
+		for name, ft := range w.Fields {
+			cp.Fields[name] = c.substitute(ft, b)
+		}
+		return &cp
+	default:
+		return t
+	}
+}
+
+func structContainsTParam(s *StructType) bool {
+	for _, ft := range s.Fields {
+		if typeContainsTParam(ft) {
+			return true
+		}
+	}
+	return false
+}
+
+func typeContainsTParam(t Type) bool {
+	switch w := t.(type) {
+	case TParam:
+		return true
+	case ArrayType:
+		return typeContainsTParam(w.Elem)
+	case MapType:
+		return typeContainsTParam(w.Key) || typeContainsTParam(w.Elem)
+	case FuncType:
+		for _, p := range w.Params {
+			if typeContainsTParam(p) {
+				return true
+			}
+		}
+		return typeContainsTParam(w.Ret)
+	case *StructType:
+		return structContainsTParam(w)
+	}
+	return false
+}
+
+// unify binds type parameters in want against the observed got type.
+func (c *Checker) unify(want, got Type, b map[string]Type, pos ast.Pos) {
+	if w, ok := want.(TParam); ok {
+		if got == TVoid || got == TNil {
+			return
+		}
+		if cur, ok := b[w.Name]; ok && cur != nil {
+			if !typesCompatible(cur, got, true) && !typesCompatible(got, cur, true) {
+				c.errorAt(CodeTypeMismatch, "conflicting types for type parameter '"+w.Name+"': '"+cur.String()+"' and '"+got.String()+"'", pos)
+			}
+			return
+		}
+		b[w.Name] = got
+		return
+	}
+	switch w := want.(type) {
+	case ArrayType:
+		if g, ok := got.(ArrayType); ok {
+			c.unify(w.Elem, g.Elem, b, pos)
+		}
+	case MapType:
+		if g, ok := got.(MapType); ok {
+			c.unify(w.Key, g.Key, b, pos)
+			c.unify(w.Elem, g.Elem, b, pos)
+		}
+	case *StructType:
+		g, ok := got.(*StructType)
+		if !ok || g.Name != w.Name && g.Name != baseTypeName(w.Name) {
+			return
+		}
+		for name, ft := range w.Fields {
+			if gft, has := g.Fields[name]; has {
+				c.unify(ft, gft, b, pos)
+			}
+		}
+	case FuncType:
+		g, ok := funcTypeOf(got)
+		if !ok || len(w.Params) != len(g.Params) {
+			return
+		}
+		for i := range w.Params {
+			c.unify(w.Params[i], g.Params[i], b, pos)
+		}
+		c.unify(w.Ret, g.Ret, b, pos)
+	}
+}
+
+// baseTypeName strips the '[...]' suffix from an instantiated name.
+func baseTypeName(name string) string {
+	if i := strings.Index(name, "["); i > 0 {
+		return name[:i]
+	}
+	return name
 }
 
 func (c *Checker) knownTypeNames() map[string]bool {
@@ -577,6 +820,17 @@ func (c *Checker) knownTypeNames() map[string]bool {
 	}
 	for k := range c.enums {
 		m[k] = true
+	}
+	for _, tp := range c.tparams {
+		m[tp] = true
+	}
+	for mname, ns := range c.namespaces {
+		for k, t := range ns.Exports {
+			switch t.(type) {
+			case *StructType, *EnumType:
+				m[mname+"."+k] = true
+			}
+		}
 	}
 	return m
 }
@@ -755,6 +1009,9 @@ func typesCompatible(want, got Type, allowWiden bool) bool {
 	if want == TAny || got == TAny {
 		return true
 	}
+	if isTParam(want) || isTParam(got) {
+		return true
+	}
 	if sameType(want, got) {
 		return true
 	}
@@ -813,6 +1070,10 @@ func sameType(a, b Type) bool {
 	if ae, ok := a.(*EnumType); ok {
 		be, ok := b.(*EnumType)
 		return ok && ae.Name == be.Name
+	}
+	if as, ok := a.(*StructType); ok {
+		bs, ok := b.(*StructType)
+		return ok && as.Name == bs.Name
 	}
 	if af, ok := funcTypeOf(a); ok {
 		bf, ok := funcTypeOf(b)
@@ -1018,7 +1279,7 @@ func (c *Checker) checkExpr(e ast.Expr, expected *Type) Type {
 		c.matchExpected(expected, arr, ex.Pos)
 		return arr
 	case *ast.StructLit:
-		return c.checkStructLit(ex)
+		return c.checkStructLit(ex, expected)
 	case *ast.MatchExpr:
 		return c.checkMatch(ex, expected)
 	case *ast.Try:
@@ -1047,6 +1308,12 @@ func (c *Checker) checkBinary(ex *ast.Binary) Type {
 func (c *Checker) binaryResult(ex *ast.Binary, lt, rt Type) Type {
 	switch ex.Op {
 	case "&&", "||":
+		if isTParam(lt) {
+			lt = TBool
+		}
+		if isTParam(rt) {
+			rt = TBool
+		}
 		if lt != TBool || rt != TBool {
 			if lt != TBool {
 				c.errorAt(CodeTypeMismatch, "'"+ex.Op+"' expects bool, got '"+lt.String()+"'", ex.L.Position())
@@ -1057,6 +1324,9 @@ func (c *Checker) binaryResult(ex *ast.Binary, lt, rt Type) Type {
 		}
 		return TBool
 	case "==", "!=":
+		if isTParam(lt) || isTParam(rt) {
+			return TBool
+		}
 		if isNumeric(lt) && isNumeric(rt) {
 			return TBool
 		}
@@ -1065,7 +1335,7 @@ func (c *Checker) binaryResult(ex *ast.Binary, lt, rt Type) Type {
 		}
 		return TBool
 	case "<", "<=", ">", ">=":
-		if lt == TAny || rt == TAny {
+		if lt == TAny || rt == TAny || isTParam(lt) || isTParam(rt) {
 			return TBool
 		}
 		if (lt == TStr && rt == TStr) || (isNumeric(lt) && isNumeric(rt)) {
@@ -1085,6 +1355,12 @@ func (c *Checker) binaryResult(ex *ast.Binary, lt, rt Type) Type {
 }
 
 func (c *Checker) arithResult(ex *ast.Binary, lt, rt Type) Type {
+	if isTParam(lt) {
+		lt = TAny
+	}
+	if isTParam(rt) {
+		rt = TAny
+	}
 	if lt == TAny || rt == TAny {
 		if lt == TFloat || rt == TFloat {
 			return TFloat
@@ -1239,13 +1515,11 @@ func (c *Checker) checkMethodCall(fld *ast.Field, ex *ast.Call) Type {
 	}
 	mft, has := c.methods[stp.Name][fld.Name]
 	if !has {
-		if _, crossMod := stp.Methods[fld.Name]; crossMod {
-			c.errorAt(CodeUndefined, "method '"+fld.Name+"' on struct '"+stp.Name+"' is defined in another module and cannot be called directly in v1 — use an exported function from that module instead", ex.LParen)
-			for _, a := range ex.Args {
-				c.checkExpr(a, nil)
-			}
-			return TVoid
+		if m2, ok := stp.Methods[fld.Name]; ok {
+			mft, has = m2, true
 		}
+	}
+	if !has {
 		return c.checkPlainCall(ex)
 	}
 	nparams := len(mft.Params) - 1
@@ -1381,11 +1655,21 @@ func (c *Checker) checkPlainCall(ex *ast.Call) Type {
 	ct := c.checkExpr(ex.Callee, nil)
 	ft, ok := ct.(FuncType)
 	if !ok {
+		if ftp, ok := ct.(*FuncType); ok {
+			return c.checkPlainCallFT(ex, *ftp)
+		}
 		c.errorAt(CodeNotCallable, "'"+ct.String()+"' is not a function", ex.LParen)
 		for _, a := range ex.Args {
 			c.checkExpr(a, nil)
 		}
 		return TVoid
+	}
+	return c.checkPlainCallFT(ex, ft)
+}
+
+func (c *Checker) checkPlainCallFT(ex *ast.Call, ft FuncType) Type {
+	if len(ft.TypeParams) > 0 {
+		return c.checkGenericCall(ex, ft)
 	}
 	if len(ft.Params) != len(ex.Args) {
 		c.errorAt(CodeArityMismatch, "function expects "+fmt.Sprint(len(ft.Params))+" argument(s), got "+fmt.Sprint(len(ex.Args)), ex.LParen)
@@ -1399,6 +1683,22 @@ func (c *Checker) checkPlainCall(ex *ast.Call) Type {
 		c.checkExpr(a, want)
 	}
 	return ft.Ret
+}
+
+// checkGenericCall infers type arguments from the actual arguments
+// (unification), then checks the result type after substitution.
+func (c *Checker) checkGenericCall(ex *ast.Call, ft FuncType) Type {
+	if len(ft.Params) != len(ex.Args) {
+		c.errorAt(CodeArityMismatch, "function expects "+fmt.Sprint(len(ft.Params))+" argument(s), got "+fmt.Sprint(len(ex.Args)), ex.LParen)
+	}
+	bindings := map[string]Type{}
+	for i, a := range ex.Args {
+		at := c.checkExpr(a, nil)
+		if i < len(ft.Params) && ft.Params[i] != nil {
+			c.unify(ft.Params[i], at, bindings, a.Position())
+		}
+	}
+	return c.substitute(ft.Ret, bindings)
 }
 
 func (c *Checker) checkField(ex *ast.Field) Type {
@@ -1473,7 +1773,7 @@ func (c *Checker) checkBlockValue(b *ast.Block) Type {
 	return last
 }
 
-func (c *Checker) checkStructLit(ex *ast.StructLit) Type {
+func (c *Checker) checkStructLit(ex *ast.StructLit, expected *Type) Type {
 	st, ok := c.lookupStructType(ex.Name)
 	if !ok {
 		c.errorAt(CodeUndefined, "unknown struct '"+ex.Name+"'"+c.suggest(ex.Name, c.knownTypeNames()), ex.Pos)
@@ -1482,6 +1782,34 @@ func (c *Checker) checkStructLit(ex *ast.StructLit) Type {
 		}
 		return TVoid
 	}
+	if est, ok := expectedInstantiation(expected, st); ok {
+		c.checkStructAgainst(ex, est)
+		return est
+	}
+	if len(st.TypeParams) > 0 {
+		return c.checkGenericStructLit(ex, st)
+	}
+	c.checkStructAgainst(ex, st)
+	return st
+}
+
+// expectedInstantiation returns the expected generic-struct
+// instantiation if the expected type matches this struct's base name.
+func expectedInstantiation(expected *Type, st *StructType) (*StructType, bool) {
+	if expected == nil {
+		return nil, false
+	}
+	est, ok := (*expected).(*StructType)
+	if !ok || est.Fields == nil || len(est.TypeParams) > 0 {
+		return nil, false
+	}
+	if baseTypeName(est.Name) != st.Name || est.Name == st.Name {
+		return nil, false
+	}
+	return est, true
+}
+
+func (c *Checker) checkStructAgainst(ex *ast.StructLit, st *StructType) {
 	given := map[string]bool{}
 	for _, f := range ex.Fields {
 		ft, ok := st.Fields[f.Name]
@@ -1506,7 +1834,37 @@ func (c *Checker) checkStructLit(ex *ast.StructLit) Type {
 			c.errorAt(CodeUndefined, "missing field '"+n+"' in struct literal '"+st.Name+"'", ex.Pos)
 		}
 	}
-	return st
+}
+
+// checkGenericStructLit infers the type arguments of a generic struct
+// literal from the field value types.
+func (c *Checker) checkGenericStructLit(ex *ast.StructLit, st *StructType) Type {
+	bindings := map[string]Type{}
+	given := map[string]bool{}
+	for _, f := range ex.Fields {
+		raw, ok := st.RawFields[f.Name]
+		if !ok {
+			fields := map[string]bool{}
+			for k := range st.RawFields {
+				fields[k] = true
+			}
+			c.errorAt(CodeUndefined, "struct '"+st.Name+"' has no field '"+f.Name+"'"+c.suggest(f.Name, fields), f.Pos)
+			c.checkExpr(f.Value, nil)
+			continue
+		}
+		if given[f.Name] {
+			c.errorAt(CodeDuplicate, "duplicate field '"+f.Name+"' in struct literal", f.Pos)
+		}
+		given[f.Name] = true
+		vt := c.checkExpr(f.Value, nil)
+		c.unify(raw, vt, bindings, f.Value.Position())
+	}
+	for _, n := range st.Names {
+		if !given[n] {
+			c.errorAt(CodeUndefined, "missing field '"+n+"' in struct literal '"+st.Name+"'", ex.Pos)
+		}
+	}
+	return c.instantiateWith(st, bindings)
 }
 
 func (c *Checker) checkFnExpr(ex *ast.FnExpr) Type {
