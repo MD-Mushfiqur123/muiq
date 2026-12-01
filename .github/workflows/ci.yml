@@ -24,7 +24,7 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version: "stable"
-      - run: go test -race -coverprofile=coverage.out ./...
+      - run: go test -race -coverpkg=./... -coverprofile=coverage.out ./...
       - run: go tool cover -func=coverage.out | tail -1
       - name: Enforce coverage target
         run: |
