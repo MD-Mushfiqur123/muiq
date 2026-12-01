@@ -1,0 +1,26 @@
+fn double(n: int) -> Result {
+    if n >= 0 {
+        return Ok(n * 2)
+    }
+    return Err("negative input")
+}
+
+fn checked(n: int) -> Result {
+    let v = double(n)?
+    return Ok(v + 1)
+}
+
+fn main() {
+    let a = checked(10)
+    print(a)
+    match a {
+        Ok(v) => print(v),
+        Err(e) => print(e)
+    }
+    let b = checked(-3)
+    print(b)
+    match b {
+        Ok(v) => print(v),
+        Err(e) => print(e)
+    }
+}

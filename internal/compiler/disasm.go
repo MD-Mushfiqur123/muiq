@@ -24,7 +24,7 @@ func disasm(fn *CompiledFunction, seen map[*CompiledFunction]bool) string {
 		var operand uint16
 		if n == 2 || n == 3 {
 			operand = ch.ReadOperand16(start + 1)
-			ip += 2
+			ip += n
 		} else if n == 1 {
 			operand = uint16(ch.Code[ip])
 			ip++
@@ -56,6 +56,15 @@ func disasm(fn *CompiledFunction, seen map[*CompiledFunction]bool) string {
 		case OP_NEW_STRUCT:
 			out += fmt.Sprintf("%04d  %-16s %5d fields=%d\n", start, op.String(), operand, ch.Code[start+3])
 			_ = n
+		case OP_NEW_ENUM:
+			c := "??"
+			if int(operand) < len(ch.Consts) {
+				c = ch.Consts[operand].String()
+			}
+			out += fmt.Sprintf("%04d  %-16s %5d arity=%d  %s\n", start, op.String(), operand, ch.Code[start+3], c)
+		case OP_MATCH_TAG:
+			off := int(int16(ch.ReadOperand16(start + 2)))
+			out += fmt.Sprintf("%04d  %-16s tag=%d -> %04d\n", start, op.String(), ch.Code[start+1], start+4+off)
 		default:
 			if n == 0 {
 				out += fmt.Sprintf("%04d  %-16s\n", start, op.String())

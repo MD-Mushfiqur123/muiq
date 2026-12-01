@@ -1,0 +1,29 @@
+enum Shape {
+    Circle(float),
+    Rect(float, float),
+    Point
+}
+
+fn area(s: Shape) -> float {
+    return match s {
+        Circle(r) => 3.14159 * r * r,
+        Rect(w, h) => w * h,
+        Point => 0.0
+    }
+}
+
+fn describe(s: Shape) -> str {
+    return match s {
+        Circle(_) => "circle",
+        _ => "other"
+    }
+}
+
+fn main() {
+    print(area(Circle(2.0)))
+    print(area(Rect(3.0, 4.0)))
+    print(area(Point))
+    print(describe(Circle(1.0)))
+    print(describe(Point))
+    print(Rect(3.0, 4.0))
+}

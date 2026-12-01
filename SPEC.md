@@ -52,6 +52,9 @@ only on function signatures and struct declarations.
 | maps    | `map[K]V` where `K` is `int`, `str`, or `bool` |
 | `nil`   | The type of the literal `nil`                |
 | struct  | Nominal, declared with `struct`              |
+| enum    | Nominal tagged union, declared with `enum`   |
+| `Result`| Builtin enum: `Result { Ok(any), Err(any) }` |
+| `any`   | Escape type accepted by any operation; checked again at runtime (used by `Result` payloads and `?`) |
 
 ### 3.2 Type rules
 
@@ -73,8 +76,9 @@ only on function signatures and struct declarations.
 
 ### 3.3 v1 type features NOT included
 
-No generics, no union/sum types, no interfaces, no type aliases, no enums.
-These are v2 candidates.
+No generics, no interfaces, no type aliases. Enums (tagged unions) and the
+`Result`/`?` error model ARE included (see §8.2); with erased `any` payloads
+until generics arrive in M4, when `Result[T, E]` becomes a library type.
 
 ---
 
@@ -153,6 +157,7 @@ fn main() {
 | block       | `{ stmt... }` introduces a new scope            |
 | `fn` decl   | `fn name(params) -> T { }` (top level or nested)|
 | `struct` decl | `struct Name { field: Type, ... }`            |
+| `enum` decl | `enum Name { Variant(T, ...), ... , Bare }`     |
 | `import`    | `import "math";` — top level only, see §8.1     |
 
 ## 7. Expressions and precedence
@@ -174,6 +179,9 @@ From lowest to highest binding power:
 
 If-expressions: `if cond { a } else { b }` used as a value; both branches must
 have the same type.
+
+Match-expressions: `match value { Pattern => expr, ... }` — see §8.2. The `?`
+postfix operator (`expr?`) propagates `Err` values; see §8.2.
 
 ---
 
@@ -221,6 +229,61 @@ have the same type.
   constructor/function instead; qualified names cannot appear in type
   annotations.
 
+### 8.2 Enums, match, and Result (M3)
+
+**Enums** are tagged unions. Each variant has a tag (its index in
+declaration order) and optionally payload fields:
+
+```
+enum Shape {
+    Circle(float),
+    Rect(float, float),
+    Point
+}
+```
+
+- A variant with payloads is constructed by call: `Circle(2.0)`,
+  `Rect(3.0, 4.0)` — arity and payload types are checked. A zero-payload
+  variant is a value by itself: `Point`.
+- Variant names must be unique across all enums in a module (this lets
+  bare names resolve globally). Cross-module construction uses the
+  namespace prefix: `math.Circle(1.0)`.
+- Formatting: `Circle(2)`, `Rect(3, 4)`, bare `Point`.
+
+**Match** is an expression. Arms are `Pattern => expr`, separated by
+commas or newlines:
+
+```
+let a = match s {
+    Circle(r) => 3.14159 * r * r,
+    Rect(w, h) => w * h,
+    Point => 0.0,
+    _ => -1.0
+}
+```
+
+- Patterns bind payload fields by position: `Rect(w, h)` binds `w` to
+  field 0 and `h` to field 1. `_` is a catch-all wildcard.
+- **Exhaustiveness is checked at compile time (MQ3009)**: a match on
+  enum `E` must cover every variant of `E`, or end with a `_` arm.
+- Duplicate arms (MQ3002), wrong binding count (MQ3004), unknown
+  variants (MQ3001), and matching on a non-enum (MQ3003) are all
+  compile-time errors. All arm bodies must have the same type.
+- A match whose value is unused (statement position) is allowed.
+
+**Result and `?`** — errors are values, no exceptions:
+
+- `Result` is a builtin enum: `enum Result { Ok(any), Err(any) }`.
+  Construct with `Ok(value)` / `Err(reason)`.
+- The postfix `?` operator (`let v = f(x)?`) unwraps an `Ok` payload
+  (continues with it) or **early-returns** the `Err` value from the
+  enclosing function. The enclosing function must return `Result`.
+- Payload types are `any` until M4 generics make `Result[T, E]` a
+  library type; operations on `any` are permitted and checked at
+  runtime.
+- Runtime errors (div by zero, index out of bounds, ...) keep exit code
+  70 with stack traces; `Result` is for recoverable, expected failures.
+
 ---
 
 ## 9. Error model
@@ -242,7 +305,7 @@ error[MQ1xxx]: message
 |-----------|-----------|----------|
 | `MQ1000–MQ1099` | Lexer     | `MQ1001` illegal character, `MQ1002` unterminated string, `MQ1003` malformed number, `MQ1004` unterminated block comment |
 | `MQ2000–MQ2099` | Parser    | `MQ2001` unexpected token, `MQ2002` expected expression, `MQ2003` unterminated block |
-| `MQ3000–MQ3099` | Type checker | `MQ3001` undefined variable, `MQ3002` duplicate declaration, `MQ3003` type mismatch, `MQ3004` arity mismatch, `MQ3005` condition not bool |
+| `MQ3000–MQ3099` | Type checker | `MQ3001` undefined variable, `MQ3002` duplicate declaration, `MQ3003` type mismatch, `MQ3004` arity mismatch, `MQ3005` condition not bool, `MQ3009` non-exhaustive match |
 | `MQ4000–MQ4099` | Compiler (internal) | `MQ4001` missing declaration |
 | `MQ5000–MQ5099` | Runtime   | `MQ5001` division by zero, `MQ5002` index out of bounds, `MQ5003` nil dereference, `MQ5004` wrong argument count, `MQ5005` stack overflow |
 
@@ -265,6 +328,9 @@ status 70.
 | closures / upvalues        | ✅ |    |
 | struct methods             | ✅ |    |
 | modules / imports          | ✅ |    |
+| enums / tagged unions      | ✅ |    |
+| `match` + exhaustiveness   | ✅ |    |
+| `Result` + `?` error model | ✅ |    |
 | for-in over ranges/arrays  | ✅ |    |
 | mark-sweep GC              | ✅ |    |
 | REPL, CLI, disassembler    | ✅ |    |

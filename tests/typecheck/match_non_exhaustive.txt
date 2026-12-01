@@ -1,0 +1,10 @@
+enum Shape { Circle(float), Point }
+fn main() {
+    let s = Circle(1.0)
+    let x = match s {
+        Circle(r) => r
+    }
+    print(x)
+}
+---
+MQ3009: match on 'Shape' is not exhaustive: missing 'Point' (add the arm or a '_' catch-all) (4:13)

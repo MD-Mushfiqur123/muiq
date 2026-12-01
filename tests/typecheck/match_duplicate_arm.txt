@@ -1,0 +1,12 @@
+enum Shape { Circle(float), Point }
+fn main() {
+    let s = Circle(1.0)
+    let x = match s {
+        Circle(r) => r,
+        Circle(q) => q,
+        Point => 0.0
+    }
+    print(x)
+}
+---
+MQ3002: duplicate match arm for variant 'Circle' (6:9)

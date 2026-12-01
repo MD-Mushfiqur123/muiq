@@ -1,0 +1,14 @@
+fn f(n: int) -> Result {
+    if n >= 0 {
+        return Ok(n * 2)
+    }
+    return Err("negative")
+}
+fn g(n: int) -> Result {
+    let v = f(n)?
+    return Ok(v + 1)
+}
+fn main() {
+    print(g(5))
+}
+---

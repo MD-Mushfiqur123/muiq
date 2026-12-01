@@ -30,6 +30,7 @@ type VM struct {
 	openUpvals []*Upvalue
 	gc         GC
 	structs    map[string]*StructMeta
+	enumMetas  map[string]*StructMeta
 	out        string
 	TraceOut   func(string)
 	lastPopped Value
@@ -40,6 +41,7 @@ func New(vmStructs map[string]*StructMeta) *VM {
 		globals:   make([]Value, 64),
 		globalIdx: map[string]int{},
 		structs:   vmStructs,
+		enumMetas: map[string]*StructMeta{},
 		gc:        *NewGC(),
 		frames:    make([]Frame, 0, 64),
 	}
@@ -56,6 +58,15 @@ func (vm *VM) AddStructMeta(name string, meta *StructMeta) {
 		vm.structs = map[string]*StructMeta{}
 	}
 	vm.structs[name] = meta
+}
+
+// AddEnumMeta registers a runtime enum: the meta's Name is the enum's
+// runtime key and Names lists variant names by tag.
+func (vm *VM) AddEnumMeta(name string, variants []string) {
+	if vm.enumMetas == nil {
+		vm.enumMetas = map[string]*StructMeta{}
+	}
+	vm.enumMetas[name] = &StructMeta{Name: name, Names: variants}
 }
 
 func (vm *VM) write(s string) {
@@ -614,7 +625,7 @@ func (vm *VM) stepOne(f *Frame, ch *compiler.Chunk, op compiler.Op) (done bool, 
 		f.IP++
 		val := vm.pop()
 		objV := vm.pop()
-		if objV.K != KObj || objV.Obj.Kind != OStruct {
+		if objV.K != KObj || (objV.Obj.Kind != OStruct && objV.Obj.Kind != OEnum) {
 			panic(vm.runtimeError(CodeNilDeref, "cannot set field on non-struct"))
 		}
 		objV.Obj.Fields[ord] = val
@@ -624,7 +635,7 @@ func (vm *VM) stepOne(f *Frame, ch *compiler.Chunk, op compiler.Op) (done bool, 
 		ord := int(ch.Code[f.IP])
 		f.IP++
 		objV := vm.pop()
-		if objV.K != KObj || objV.Obj.Kind != OStruct {
+		if objV.K != KObj || (objV.Obj.Kind != OStruct && objV.Obj.Kind != OEnum) {
 			panic(vm.runtimeError(CodeNilDeref, "cannot get field on non-struct"))
 		}
 		if ord >= len(objV.Obj.Fields) {
@@ -759,6 +770,74 @@ func (vm *VM) stepOne(f *Frame, ch *compiler.Chunk, op compiler.Op) (done bool, 
 		freed := vm.GCCollect()
 		vm.push(IntValue(int64(freed)))
 
+	case compiler.OP_NEW_ENUM:
+		idx := ch.ReadOperand16(f.IP)
+		f.IP += 2
+		n := int(ch.Code[f.IP])
+		f.IP++
+		ec := ch.Consts[idx]
+		meta := vm.enumMetas[ec.Str]
+		if meta == nil {
+			panic(vm.runtimeError(CodeNilDeref, "unknown enum '"+ec.Str+"'"))
+		}
+		obj := vm.allocObj(OEnum)
+		obj.Meta = meta
+		obj.Tag = int(ec.Int)
+		obj.Fields = make([]Value, n)
+		for i := n - 1; i >= 0; i-- {
+			obj.Fields[i] = vm.pop()
+		}
+		vm.push(Value{K: KObj, Obj: obj})
+
+	case compiler.OP_MATCH_TAG:
+		tag := int(ch.Code[f.IP])
+		f.IP++
+		off := int(int16(ch.ReadOperand16(f.IP)))
+		f.IP += 2
+		v := vm.pop()
+		if !(v.K == KObj && v.Obj.Kind == OEnum && v.Obj.Tag == tag) {
+			f.IP += off
+		}
+
+	case compiler.OP_POP_UNDER:
+		n := int(ch.Code[f.IP])
+		f.IP++
+		if vm.sp-1-n < 0 {
+			panic(vm.runtimeError(CodeStackOverflow, "value stack underflow"))
+		}
+		floor := &vm.stack[vm.sp-1-n]
+		kept := vm.openUpvals[:0]
+		for _, uv := range vm.openUpvals {
+			if uv.Loc != nil && uintptr(unsafe.Pointer(uv.Loc)) >= uintptr(unsafe.Pointer(floor)) {
+				uv.Closed = *uv.Loc
+				uv.Loc = nil
+			} else {
+				kept = append(kept, uv)
+			}
+		}
+		vm.openUpvals = kept
+		vm.stack[vm.sp-1-n] = vm.stack[vm.sp-1]
+		vm.sp -= n
+
+	case compiler.OP_TRY:
+		v := vm.peek()
+		if v.K != KObj || v.Obj.Kind != OEnum {
+			panic(vm.runtimeError(CodeNilDeref, "'?' expects a Result value"))
+		}
+		if v.Obj.Tag == 0 {
+			vm.pop()
+			vm.push(v.Obj.Fields[0])
+		} else {
+			result := vm.pop()
+			vm.closeUpvaluesFromIndex(f.Base + 1)
+			vm.sp = f.Base
+			vm.frames = vm.frames[:len(vm.frames)-1]
+			if len(vm.frames) == 0 {
+				return true, nil
+			}
+			vm.push(result)
+		}
+
 	default:
 		return false, vm.runtimeError(CodeNilDeref, fmt.Sprintf("unknown opcode %d", byte(op)))
 	}
@@ -867,6 +946,8 @@ func kindName(v Value) string {
 			return "array"
 		case OStruct:
 			return "struct"
+		case OEnum:
+			return "enum"
 		case OClosure:
 			return "fn"
 		}
