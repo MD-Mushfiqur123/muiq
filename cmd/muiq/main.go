@@ -4,12 +4,14 @@ import (
 	"bufio"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/mycreation-art/muiq/internal/ast"
 	"github.com/mycreation-art/muiq/internal/checker"
 	"github.com/mycreation-art/muiq/internal/compiler"
 	"github.com/mycreation-art/muiq/internal/lexer"
+	"github.com/mycreation-art/muiq/internal/module"
 	"github.com/mycreation-art/muiq/internal/parser"
 	"github.com/mycreation-art/muiq/internal/vm"
 )
@@ -129,6 +131,36 @@ func frontEnd(src string) (*ast.Program, []lexer.Error, bool) {
 	return prog, errs, len(errs) == 0
 }
 
+func loadImports(loader *module.Loader, prog *ast.Program, baseDir string) (map[string]*checker.NamespaceType, bool) {
+	namespaces := map[string]*checker.NamespaceType{}
+	for _, d := range prog.Decls {
+		imp, ok := d.(*ast.ImportStmt)
+		if !ok {
+			continue
+		}
+		mod := loader.LoadModule(imp.Path, baseDir)
+		if mod == nil {
+			return nil, false
+		}
+		if _, dup := namespaces[mod.Name]; dup {
+			loader.Errors = append(loader.Errors, module.LoadError{Errs: []lexer.Error{{Code: module.CodeDuplicateImport, Msg: "duplicate import of module '" + mod.Name + "'"}}})
+			return nil, false
+		}
+		namespaces[mod.Name] = loader.NamespaceOf(mod)
+	}
+	return namespaces, true
+}
+
+func printLoadErrors(loader *module.Loader) {
+	for _, le := range loader.Errors {
+		name := le.Path
+		if name == "" {
+			name = "<import>"
+		}
+		printErrors(le.Errs, name, le.Src)
+	}
+}
+
 func cmdRun(path string) int {
 	src := readSource(path)
 	prog, errs, ok := frontEnd(src)
@@ -136,13 +168,24 @@ func cmdRun(path string) int {
 		printErrors(errs, path, src)
 		return 1
 	}
+	loader := module.NewLoader()
+	namespaces, iok := loadImports(loader, prog, filepath.Dir(path))
+	if !iok {
+		printLoadErrors(loader)
+		return 1
+	}
 	ch := checker.New()
+	ch.SetNamespaces(namespaces)
 	ch.Check(prog)
 	if len(ch.Errors()) > 0 {
 		printErrors(ch.Errors(), path, src)
 		return 1
 	}
 	cp := compiler.New()
+	cp.SetGlobals(loader.Shared)
+	for _, mod := range loader.Order {
+		cp.Inherit(mod.Comp)
+	}
 	fn, cerrs := cp.Compile(prog)
 	if len(cerrs) > 0 {
 		printErrors(cerrs, path, src)
@@ -152,11 +195,23 @@ func cmdRun(path string) int {
 		fmt.Printf("error[MQ3001]: no 'main' function defined\n  --> %s\n", path)
 		return 1
 	}
-	machine := vm.New(structMetas(ch))
+	metas := structMetas(ch)
+	for _, mod := range loader.Order {
+		for name, fields := range mod.Comp.Structs() {
+			metas[name] = &vm.StructMeta{Name: name, Names: fields}
+		}
+	}
+	machine := vm.New(metas)
 	for name, idx := range cp.Globals() {
 		machine.SetGlobal(name, idx)
 	}
 	machine.TraceOut = func(s string) { fmt.Print(s) }
+	for _, mod := range loader.Order {
+		if err := machine.RunChunk(mod.Chunk); err != nil {
+			fmt.Println(err.Error())
+			return 70
+		}
+	}
 	if err := machine.Run(fn); err != nil {
 		fmt.Println(err.Error())
 		return 70
@@ -179,13 +234,25 @@ func cmdCheck(path string) int {
 		printErrors(errs, path, src)
 		return 1
 	}
+	loader := module.NewLoader()
+	namespaces, iok := loadImports(loader, prog, filepath.Dir(path))
+	if !iok {
+		printLoadErrors(loader)
+		return 1
+	}
 	ch := checker.New()
+	ch.SetNamespaces(namespaces)
 	ch.Check(prog)
 	if len(ch.Errors()) > 0 {
 		printErrors(ch.Errors(), path, src)
 		return 1
 	}
-	_, cerrs := compiler.Compile(prog)
+	cp := compiler.New()
+	cp.SetGlobals(loader.Shared)
+	for _, mod := range loader.Order {
+		cp.Inherit(mod.Comp)
+	}
+	_, cerrs := cp.Compile(prog)
 	if len(cerrs) > 0 {
 		printErrors(cerrs, path, src)
 		return 1
@@ -328,6 +395,12 @@ func (rs *replState) run(src string) {
 	if !ok {
 		printErrors(errs, "<repl>", src)
 		return
+	}
+	for _, d := range prog.Decls {
+		if _, isImport := d.(*ast.ImportStmt); isImport {
+			fmt.Println("module imports are not supported in the REPL yet — put the code in a file and run it")
+			return
+		}
 	}
 	ch := checker.New()
 	ch.Inherit(rs.checker)

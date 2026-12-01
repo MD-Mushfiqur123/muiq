@@ -137,6 +137,14 @@ type ForStmt struct {
 func (s *ForStmt) Position() Pos { return s.ForPos }
 func (s *ForStmt) stmtNode()     {}
 
+type ImportStmt struct {
+	Path    string
+	PathPos Pos
+}
+
+func (s *ImportStmt) Position() Pos { return s.PathPos }
+func (s *ImportStmt) stmtNode()     {}
+
 type ReturnStmt struct {
 	Value    Expr
 	HasValue bool
