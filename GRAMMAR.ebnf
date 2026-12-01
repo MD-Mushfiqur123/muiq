@@ -31,8 +31,9 @@ declaration =
     | struct_decl
     | statement ;
 
-fn_decl    = "fn" , identifier , "(" , [ param , { "," , param } ] , ")"
+fn_decl    = "fn" , [ receiver ] , identifier , "(" , [ param , { "," , param } ] , ")"
              , [ "->" , type ] , block ;
+receiver   = "(" , identifier , type , ")" ;   (* method receiver, e.g. (p Point) *)
 param      = identifier , ":" , type ;
 struct_decl= "struct" , identifier , "{" , [ field , { "," , field } ] , "}" ;
 field      = identifier , ":" , type ;

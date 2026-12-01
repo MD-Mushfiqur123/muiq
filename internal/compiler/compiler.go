@@ -23,6 +23,7 @@ type Compiler struct {
 	stack   []*fnState
 	globals map[string]int
 	structs map[string][]string
+	methods map[string]string
 	errs    []lexer.Error
 }
 
@@ -30,6 +31,7 @@ func New() *Compiler {
 	return &Compiler{
 		globals: map[string]int{},
 		structs: map[string][]string{},
+		methods: map[string]string{},
 	}
 }
 
@@ -38,6 +40,19 @@ func (c *Compiler) Errors() []lexer.Error { return c.errs }
 func (c *Compiler) SetGlobals(existing map[string]int) {
 	for k, v := range existing {
 		c.globals[k] = v
+	}
+}
+
+func (c *Compiler) Inherit(prev *Compiler) {
+	for k, v := range prev.structs {
+		if _, ok := c.structs[k]; !ok {
+			c.structs[k] = v
+		}
+	}
+	for k, v := range prev.methods {
+		if _, ok := c.methods[k]; !ok {
+			c.methods[k] = v
+		}
 	}
 }
 
@@ -74,7 +89,12 @@ func (c *Compiler) collectDecls(prog *ast.Program) {
 	for _, d := range prog.Decls {
 		switch st := d.(type) {
 		case *ast.FnDecl:
-			c.globalIndex(st.Name)
+			if st.Receiver != nil {
+				recvName := receiverTypeName(st.Receiver)
+				c.methods[st.Name] = recvName + "." + st.Name
+			} else {
+				c.globalIndex(st.Name)
+			}
 		case *ast.StructDecl:
 			var names []string
 			for _, f := range st.Fields {
@@ -83,6 +103,13 @@ func (c *Compiler) collectDecls(prog *ast.Program) {
 			c.structs[st.Name] = names
 		}
 	}
+}
+
+func receiverTypeName(p *ast.Param) string {
+	if p.Type != nil && p.Type.Kind == ast.TypeSimple {
+		return p.Type.Name
+	}
+	return "<recv>"
 }
 
 func (c *Compiler) chunk() *Chunk { return c.cur().fn.Chunk }
@@ -355,10 +382,16 @@ func (c *Compiler) constInt(v int64) uint16 {
 
 func (c *Compiler) compileFnDecl(st *ast.FnDecl) {
 	line := c.pos(st)
-	idx := c.compileFunction(st.Name, st.Params, st.Ret, st.Body)
+	name := st.Name
+	params := st.Params
+	if st.Receiver != nil {
+		name = c.methods[st.Name]
+		params = append([]ast.Param{*st.Receiver}, st.Params...)
+	}
+	idx := c.compileFunction(name, params, st.Ret, st.Body)
 	c.emitOp2(OP_MAKE_CLOSURE, idx, line)
 	if c.atTopLevel() && c.cur().scopeDepth == 0 {
-		gi := c.globalIndex(st.Name)
+		gi := c.globalIndex(name)
 		c.emitOp2(OP_STORE_GLOBAL, uint16(gi), line)
 		c.emit(OP_POP, line)
 	} else {
@@ -624,6 +657,18 @@ func (c *Compiler) compileCall(ex *ast.Call) {
 	if fld, ok := ex.Callee.(*ast.Field); ok {
 		if id, ok := fld.X.(*ast.Ident); ok && id.Name == "gc" && fld.Name == "collect" && len(ex.Args) == 0 {
 			c.emit(OP_GC_COLLECT, line)
+			return
+		}
+		if gkey, isMethod := c.methods[fld.Name]; isMethod {
+			c.emitOp2(OP_LOAD_GLOBAL, uint16(c.globalIndex(gkey)), line)
+			c.compileExpr(fld.X)
+			for _, a := range ex.Args {
+				c.compileExpr(a)
+			}
+			if len(ex.Args)+1 > 255 {
+				c.errorAt(CodeMissingDecl, "too many arguments", ex.LParen)
+			}
+			c.emitOp1(OP_CALL, byte(len(ex.Args)+1), line)
 			return
 		}
 	}

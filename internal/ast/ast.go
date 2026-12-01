@@ -147,11 +147,12 @@ func (s *ReturnStmt) Position() Pos { return s.RetPos }
 func (s *ReturnStmt) stmtNode()     {}
 
 type FnDecl struct {
-	Name    string
-	NamePos Pos
-	Params  []Param
-	Ret     *TypeAnn
-	Body    *Block
+	Name     string
+	NamePos  Pos
+	Receiver *Param
+	Params   []Param
+	Ret      *TypeAnn
+	Body     *Block
 }
 
 func (s *FnDecl) Position() Pos { return s.NamePos }

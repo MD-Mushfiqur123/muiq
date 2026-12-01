@@ -283,6 +283,13 @@ func (p *Parser) parseBlock() *ast.Block {
 
 func (p *Parser) parseFnDecl() ast.Stmt {
 	p.advance()
+	var recv *ast.Param
+	if p.match(lexer.LPAREN) {
+		n := p.expect(lexer.IDENT, "receiver name")
+		rt := p.parseType()
+		p.expect(lexer.RPAREN, "')' after receiver")
+		recv = &ast.Param{Name: n.Lexeme, Type: rt, Pos: ast.Pos{Line: n.Line, Col: n.Col}}
+	}
 	name := p.expect(lexer.IDENT, "function name")
 	params := p.parseParams()
 	var ret *ast.TypeAnn
@@ -291,11 +298,12 @@ func (p *Parser) parseFnDecl() ast.Stmt {
 	}
 	body := p.parseBlock()
 	return &ast.FnDecl{
-		Name:    name.Lexeme,
-		NamePos: ast.Pos{Line: name.Line, Col: name.Col},
-		Params:  params,
-		Ret:     ret,
-		Body:    body,
+		Name:     name.Lexeme,
+		NamePos:  ast.Pos{Line: name.Line, Col: name.Col},
+		Receiver: recv,
+		Params:   params,
+		Ret:      ret,
+		Body:     body,
 	}
 }
 

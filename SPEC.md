@@ -182,6 +182,13 @@ have the same type.
 - Closures capture free variables **by reference** using Lua-style
   open/closed upvalues.
 - All functions are checked for arity and argument types at the call site.
+- **Methods**: `fn (p Point) magnitude() -> float` declares a method on
+  struct `Point`. Called as `recv.magnitude(...)`. The receiver is a
+  **copy** (value receiver): assigning to the receiver or its fields
+  inside the method never affects the caller. Method names must be
+  unique across all structs in v1; methods may only be declared at top
+  level. A method name used without a call is a field-lookup error with
+  a "call it as `recv.m(...)`" hint.
 - `main()` is the program entry point.
 - Recursion (including mutual recursion) is supported.
 - Builtins in v1: `print(x)`, `len(x)`, `gc.collect()`, and the array
@@ -233,6 +240,7 @@ status 70.
 | structs (nominal)          | ✅ |    |
 | static types + inference   | ✅ |    |
 | closures / upvalues        | ✅ |    |
+| struct methods             | ✅ |    |
 | for-in over ranges/arrays  | ✅ |    |
 | mark-sweep GC              | ✅ |    |
 | REPL, CLI, disassembler    | ✅ |    |
