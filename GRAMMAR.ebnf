@@ -1,0 +1,116 @@
+// Muiq grammar — EBNF (W3C-style).
+// Reference implementation: hand-written recursive-descent statement parser
+// + Pratt expression parser (see internal/parser). This file is normative for
+// syntax; precedence lives in the Pratt binding-power table (SPEC.md §7).
+
+(* ---------- Lexical grammar ---------- *)
+
+digit      = "0" | "1" | … | "9" ;
+hexdigit   = digit | "a"… | "f"… | "A"… | "F"… ;
+letter     = "A"… | "Z"… | "a"… | "z"… | "_" ;
+
+identifier = (letter | "_") , { letter | digit | "_" } ;
+
+number     = integer | float ;
+integer    = digit , { digit | "_" } ;
+float      = integer , ( "." , digit , { digit | "_" } | exponent ) ;
+exponent   = ("e" | "E") , ["+" | "-"] , digit , { digit } ;
+
+string     = '"' , { char } , '"' ;
+char       = any-UTF8-except-quote-backslash-newline | escape ;
+escape     = "\" , ( "n" | "t" | "r" | "0" | '"' | "\\" | "u" , hexdigit × 4 ) ;
+
+comment    = "//" , { any-char-except-newline } | "/*" , { any-char } , "*/" ;
+
+(* ---------- Syntactic grammar ---------- *)
+
+program    = { declaration } ;
+
+declaration =
+      fn_decl
+    | struct_decl
+    | statement ;
+
+fn_decl    = "fn" , identifier , "(" , [ param , { "," , param } ] , ")"
+             , [ "->" , type ] , block ;
+param      = identifier , ":" , type ;
+struct_decl= "struct" , identifier , "{" , [ field , { "," , field } ] , "}" ;
+field      = identifier , ":" , type ;
+
+type       = "int" | "float" | "bool" | "str" | "void" | "nil"
+           | identifier                 (* named struct type *)
+           | type , "[" , "]"           (* array type *)
+           | "map" , "[" , key_type , "]" , type   (* map type *)
+           | "fn" , "(" , [ type , { "," , type } ] , ")"
+             , [ "->" , type ] ;       (* function type *)
+key_type   = "int" | "str" | "bool" ;
+
+block      = "{" , { statement } , "}" ;
+
+statement  =
+      let_stmt
+    | if_stmt
+    | while_stmt
+    | for_stmt
+    | return_stmt
+    | block
+    | expr_stmt ;
+
+let_stmt   = "let" , identifier , [ ":" , type ] , "=" , expression , [ ";" ] ;
+if_stmt    = "if" , expression , block , { "else" , "if" , expression , block }
+             , [ "else" , block ] ;
+while_stmt = "while" , expression , block ;
+for_stmt   = "for" , identifier , "in" , expression , ".." , expression , block
+           | "for" , identifier , "in" , expression , block ;  (* iterate array *)
+return_stmt= "return" , [ expression ] , [ ";" ] ;
+expr_stmt  = expression , [ ";" ] ;
+print_stmt = "print" , "(" , expression , ")" , [ ";" ] ;  (* parsed as call *)
+
+(* ---------- Expressions (Pratt, lowest to highest binding power) ---------- *)
+
+expression = assign_expr ;
+
+assign_expr =
+      [ target , assign_op ] , or_expr        (* handled by Pratt rhs peek *)
+    | or_expr ;
+assign_op   = "=" | "+=" | "-=" | "*=" | "/=" | "%=" ;
+
+or_expr     = and_expr   , { "||" , and_expr } ;
+and_expr    = eq_expr    , { "&&" , eq_expr } ;
+eq_expr     = cmp_expr   , { ("==" | "!=") , cmp_expr } ;
+cmp_expr    = term_expr  , { ("<" | "<=" | ">" | ">=") , term_expr } ;
+term_expr   = factor_expr, { ("+" | "-") , factor_expr } ;
+factor_expr = unary      , { ("*" | "/" | "%") , unary } ;
+unary       = ( "-" | "!" ) , unary | postfix ;
+postfix     = primary , { "(" , [ arglist ] , ")"
+                       | "[" , expression , "]"
+                       | "." , identifier } ;
+arglist     = expression , { "," , expression } ;
+
+primary     = number | string | "true" | "false" | "nil"
+            | identifier
+            | "(" , expression , ")"
+            | "[" , [ arglist ] , "]"
+            | map_lit
+            | struct_lit
+            | if_expr
+            | fn_expr ;
+map_lit     = "{" , [ map_pair , { "," , map_pair } ] , "}" ;
+map_pair    = expression , ":" , expression ;
+
+(* Note: a `{` in statement position is a block; in expression position
+   it is a map literal. Struct literals require the `Name{...}` form. *)
+struct_lit  = identifier , "{" , [ struct_field , { "," , struct_field } ] , "}" ;
+struct_field= identifier , ":" , expression ;
+if_expr     = "if" , expression , block , "else" , block ;
+fn_expr     = "fn" , "(" , [ param , { "," , param } ] , ")"
+             , [ "->" , type ] , block ;
+
+(* ---------- Notes ---------- *)
+(* 1. Semicolons are optional; a newline ends a statement unless the parser
+      is inside an obviously incomplete construct. *)
+(* 2. `if` used as a statement head is an if_stmt; as an expression head
+      (or followed by `else`) it is an if_expr. *)
+(* 3. `print(expr)` is parsed as a normal call to the builtin `print`. *)
+(* 4. Ranges `a..b` are desugared by the compiler; `..` is not an operator
+      in user expressions outside `for`. *)

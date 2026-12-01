@@ -1,0 +1,2 @@
+error[MQ5002]: index 10 out of range (len 3) at line 3
+  in main at line 3

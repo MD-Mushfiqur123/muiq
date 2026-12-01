@@ -1,0 +1,27 @@
+// Maps, array builtins, and string comparison in muiq.
+// Note: reading a missing map key is a runtime error (MQ5002),
+// so only read keys you know exist.
+
+fn main() {
+    let m = {"apple": 3, "banana": 5}
+    print(m["apple"] + m["banana"])
+    m["cherry"] = 2
+    print(len(m))
+    print(m)
+
+    let xs = [3, 1, 2]
+    print(first(xs))
+    print(last(xs))
+    print(rest(xs))
+    push(xs, 4)
+    print(xs)
+    print(len(xs))
+
+    print("muiq" > "go")
+    print("abc" == "abc")
+
+    let empty: map[str]int = {}
+    print(len(empty))
+    empty["start"] = 0
+    print(empty["start"])
+}

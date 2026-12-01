@@ -1,0 +1,6 @@
+struct Point { x: int, y: int }
+fn main() {
+    let p = Point{x: 3, y: 4}
+    print(p.x * p.x + p.y * p.y)
+    for i in 1..4 { print(i) }
+}

@@ -1,0 +1,3 @@
+fn main() { print(missing_var) }
+---
+MQ3001: undefined variable 'missing_var' (1:19)
