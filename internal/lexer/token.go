@@ -16,6 +16,8 @@ const (
 	FN
 	STRUCT
 	IMPORT
+	ENUM
+	MATCH
 	IF
 	ELSE
 	WHILE
@@ -65,6 +67,8 @@ const (
 	RBRACKET
 
 	ARROW
+	FATARROW
+	QUESTION
 )
 
 var kindNames = map[Kind]string{
@@ -78,6 +82,8 @@ var kindNames = map[Kind]string{
 	FN:        "fn",
 	STRUCT:    "struct",
 	IMPORT:    "import",
+	ENUM:      "enum",
+	MATCH:     "match",
 	IF:        "if",
 	ELSE:      "else",
 	WHILE:     "while",
@@ -120,6 +126,8 @@ var kindNames = map[Kind]string{
 	LBRACKET:  "[",
 	RBRACKET:  "]",
 	ARROW:     "->",
+	FATARROW:  "=>",
+	QUESTION:  "?",
 }
 
 func (k Kind) String() string {
@@ -134,6 +142,8 @@ var keywords = map[string]Kind{
 	"fn":     FN,
 	"struct": STRUCT,
 	"import": IMPORT,
+	"enum":   ENUM,
+	"match":  MATCH,
 	"if":     IF,
 	"else":   ELSE,
 	"while":  WHILE,

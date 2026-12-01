@@ -1,0 +1,7 @@
+enum Shape { Circle(float), Point }
+fn main() {
+    let x = Circle
+    print(x)
+}
+---
+MQ3001: enum variant 'Circle' is not a value — construct it with 'Circle(...)' (3:13)

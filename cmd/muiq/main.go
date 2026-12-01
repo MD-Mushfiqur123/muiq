@@ -202,6 +202,9 @@ func cmdRun(path string) int {
 		}
 	}
 	machine := vm.New(metas)
+	for name, variants := range cp.Enums() {
+		machine.AddEnumMeta(name, variants)
+	}
 	for name, idx := range cp.Globals() {
 		machine.SetGlobal(name, idx)
 	}
@@ -427,6 +430,9 @@ func (rs *replState) run(src string) {
 		meta := &vm.StructMeta{Name: st.Name, Names: st.Names}
 		rs.metas[name] = meta
 		rs.machine.AddStructMeta(name, meta)
+	}
+	for name, variants := range cp.Enums() {
+		rs.machine.AddEnumMeta(name, variants)
 	}
 	rs.machine.TraceOut = func(s string) { fmt.Print(s) }
 	if err := rs.machine.RunChunk(fn); err != nil {
