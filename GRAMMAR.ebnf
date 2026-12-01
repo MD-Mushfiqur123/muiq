@@ -29,7 +29,10 @@ program    = { declaration } ;
 declaration =
       fn_decl
     | struct_decl
+    | import_stmt
     | statement ;
+
+import_stmt = "import" , string , [ ";" ] ;   (* top level only *)
 
 fn_decl    = "fn" , [ receiver ] , identifier , "(" , [ param , { "," , param } ] , ")"
              , [ "->" , type ] , block ;

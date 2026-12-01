@@ -2,6 +2,7 @@ package checker
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/mycreation-art/muiq/internal/ast"
 	"github.com/mycreation-art/muiq/internal/lexer"
@@ -45,10 +46,11 @@ func typeString(t Type) string {
 }
 
 type StructType struct {
-	Name   string
-	Names  []string
-	Fields map[string]Type
-	Pos    ast.Pos
+	Name    string
+	Names   []string
+	Fields  map[string]Type
+	Methods map[string]*FuncType
+	Pos     ast.Pos
 }
 
 func (s *StructType) String() string { return s.Name }
@@ -82,6 +84,24 @@ type gcBuiltin struct{}
 func (gcBuiltin) String() string { return "gc" }
 
 var GcType Type = gcBuiltin{}
+
+// NamespaceType is the type of an imported module name. Members are
+// resolved through field access: `math.add` looks up `add` in Exports.
+type NamespaceType struct {
+	Name    string
+	Exports map[string]Type
+	Hidden  map[string]bool
+}
+
+func (n *NamespaceType) String() string { return "module<" + n.Name + ">" }
+
+func (n *NamespaceType) ExportNames() map[string]bool {
+	m := map[string]bool{}
+	for k := range n.Exports {
+		m[k] = true
+	}
+	return m
+}
 
 const (
 	CodeUndefined     = 3001
@@ -145,6 +165,7 @@ type Checker struct {
 	fnDecls       map[string]*ast.FnDecl
 	methods       map[string]map[string]*FuncType
 	methodDecls   map[methodKey]*ast.FnDecl
+	namespaces    map[string]*NamespaceType
 	scopes        *scope
 	topVars       map[string]Type
 	checkedBodies map[string]bool
@@ -160,6 +181,7 @@ func New() *Checker {
 		fnDecls:       map[string]*ast.FnDecl{},
 		methods:       map[string]map[string]*FuncType{},
 		methodDecls:   map[methodKey]*ast.FnDecl{},
+		namespaces:    map[string]*NamespaceType{},
 		scopes:        newScope(nil),
 		topVars:       map[string]Type{},
 		checkedBodies: map[string]bool{},
@@ -199,6 +221,19 @@ func (c *Checker) Inherit(prev *Checker) {
 func (c *Checker) Errors() []lexer.Error { return c.errs }
 
 func (c *Checker) Structs() map[string]*StructType { return c.structs }
+
+func (c *Checker) FnType(name string) (*FuncType, bool) {
+	ft, ok := c.fns[name]
+	return ft, ok
+}
+
+func (c *Checker) TopVars() map[string]Type { return c.topVars }
+
+func (c *Checker) SetNamespaces(ns map[string]*NamespaceType) {
+	for k, v := range ns {
+		c.namespaces[k] = v
+	}
+}
 
 func (c *Checker) Fns() map[string]*FuncType { return c.fns }
 
@@ -379,7 +414,12 @@ func (c *Checker) registerMethod(st *ast.FnDecl) {
 	if c.methods[stp.Name] == nil {
 		c.methods[stp.Name] = map[string]*FuncType{}
 	}
-	c.methods[stp.Name][st.Name] = &FuncType{Params: params, Ret: ret}
+	ft := &FuncType{Params: params, Ret: ret}
+	c.methods[stp.Name][st.Name] = ft
+	if stp.Methods == nil {
+		stp.Methods = map[string]*FuncType{}
+	}
+	stp.Methods[st.Name] = ft
 	c.methodDecls[methodKey{recv: stp.Name, name: st.Name}] = st
 }
 
@@ -546,7 +586,7 @@ func (c *Checker) checkStmt(s ast.Stmt) {
 			c.checkStmt(s2)
 		}
 		c.scopes = c.scopes.parent
-	case *ast.StructDecl:
+	case *ast.StructDecl, *ast.ImportStmt:
 	}
 }
 
@@ -1048,6 +1088,9 @@ func (c *Checker) lookupIdent(name string) Type {
 	if t, ok := c.scopes.lookup(name); ok {
 		return t
 	}
+	if ns, ok := c.namespaces[name]; ok {
+		return ns
+	}
 	if t, ok := c.topVars[name]; ok {
 		return t
 	}
@@ -1073,6 +1116,13 @@ func (c *Checker) checkMethodCall(fld *ast.Field, ex *ast.Call) Type {
 	}
 	mft, has := c.methods[stp.Name][fld.Name]
 	if !has {
+		if _, crossMod := stp.Methods[fld.Name]; crossMod {
+			c.errorAt(CodeUndefined, "method '"+fld.Name+"' on struct '"+stp.Name+"' is defined in another module and cannot be called directly in v1 — use an exported function from that module instead", ex.LParen)
+			for _, a := range ex.Args {
+				c.checkExpr(a, nil)
+			}
+			return TVoid
+		}
 		return c.checkPlainCall(ex)
 	}
 	nparams := len(mft.Params) - 1
@@ -1116,6 +1166,17 @@ func (c *Checker) checkPlainCall(ex *ast.Call) Type {
 
 func (c *Checker) checkField(ex *ast.Field) Type {
 	xt := c.checkExpr(ex.X, nil)
+	if ns, ok := xt.(*NamespaceType); ok {
+		if t, has := ns.Exports[ex.Name]; has {
+			return t
+		}
+		if ns.Hidden[ex.Name] {
+			c.errorAt(CodeUndefined, "'"+ex.Name+"' is not exported from module '"+ns.Name+"' (capitalize the declaration to export it)", ex.Pos)
+			return TVoid
+		}
+		c.errorAt(CodeUndefined, "module '"+ns.Name+"' has no member '"+ex.Name+"'"+c.suggest(ex.Name, ns.ExportNames()), ex.Pos)
+		return TVoid
+	}
 	if xt == GcType {
 		if ex.Name == "collect" {
 			return FuncType{Ret: TInt}
@@ -1144,6 +1205,20 @@ func (c *Checker) checkField(ex *ast.Field) Type {
 	return ft
 }
 
+func (c *Checker) lookupStructType(name string) (*StructType, bool) {
+	if s, ok := c.structs[name]; ok {
+		return s, true
+	}
+	if i := strings.Index(name, "."); i > 0 {
+		if ns, ok := c.namespaces[name[:i]]; ok {
+			if s, isS := ns.Exports[name[i+1:]].(*StructType); isS {
+				return s, true
+			}
+		}
+	}
+	return nil, false
+}
+
 func (c *Checker) checkBlockValue(b *ast.Block) Type {
 	if b == nil {
 		return TVoid
@@ -1162,7 +1237,7 @@ func (c *Checker) checkBlockValue(b *ast.Block) Type {
 }
 
 func (c *Checker) checkStructLit(ex *ast.StructLit) Type {
-	st, ok := c.structs[ex.Name]
+	st, ok := c.lookupStructType(ex.Name)
 	if !ok {
 		c.errorAt(CodeUndefined, "unknown struct '"+ex.Name+"'"+c.suggest(ex.Name, c.knownTypeNames()), ex.Pos)
 		for _, f := range ex.Fields {

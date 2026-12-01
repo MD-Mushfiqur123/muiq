@@ -256,3 +256,31 @@ func captureStdout(t *testing.T, fn func()) string {
 }
 
 var _ = vm.NilValue
+
+func TestLoadImportsCmd(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "util.muiq"), []byte("fn Loud(s: str) -> str { return s }\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	mainPath := filepath.Join(dir, "main.muiq")
+	if err := os.WriteFile(mainPath, []byte("import \"util\"\nfn main() { print(util.Loud(\"x\")) }\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if code := runCLI([]string{"run", mainPath}); code != 0 {
+		t.Errorf("run with import: got %d, want 0", code)
+	}
+	if code := runCLI([]string{"check", mainPath}); code != 0 {
+		t.Errorf("check with import: got %d, want 0", code)
+	}
+
+	missing := filepath.Join(dir, "ghost_main.muiq")
+	if err := os.WriteFile(missing, []byte("import \"ghost\"\nfn main() { print(1) }\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if code := runCLI([]string{"check", missing}); code != 1 {
+		t.Errorf("check missing module: got %d, want 1", code)
+	}
+	if code := runCLI([]string{"run", missing}); code != 1 {
+		t.Errorf("run missing module: got %d, want 1", code)
+	}
+}

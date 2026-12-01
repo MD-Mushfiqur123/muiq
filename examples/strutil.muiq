@@ -1,0 +1,20 @@
+// String helpers exported by the strutil module.
+// Capitalized names are exported; lowercase names stay module-private.
+
+struct Wrap { s: str }
+
+fn (w Wrap) twice() -> str {
+    return w.s + w.s
+}
+
+fn Shout(s: str) -> str {
+    return s + "!"
+}
+
+fn Loud(s: str) -> str {
+    return Shout(Shout(s))
+}
+
+fn quiet() -> str {
+    return "quiet"
+}
