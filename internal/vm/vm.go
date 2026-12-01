@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"sort"
+	"strings"
 	"unsafe"
 
 	"github.com/mycreation-art/muiq/internal/compiler"
@@ -52,6 +53,31 @@ func (vm *VM) Output() string { return vm.out }
 func (vm *VM) LastPopped() Value { return vm.lastPopped }
 
 func (vm *VM) SetGlobal(name string, idx int) { vm.globalIdx[name] = idx }
+
+// findTraitMethod locates a trait method's global by its canonical
+// name `Trait.method` or any module-prefixed variant. Candidates are
+// sorted so the result is deterministic when module struct names
+// collide.
+func (vm *VM) findTraitMethod(trait, method string) (string, bool) {
+	exact := trait + "." + method
+	suffix := "." + exact
+	var best string
+	for k := range vm.globalIdx {
+		if k == exact || strings.HasSuffix(k, suffix) {
+			if best == "" || k < best {
+				best = k
+			}
+		}
+	}
+	if best == "" {
+		return "", false
+	}
+	idx := vm.globalIdx[best]
+	if idx >= len(vm.globals) || vm.globals[idx].K == 0 {
+		return "", false
+	}
+	return best, true
+}
 
 func (vm *VM) AddStructMeta(name string, meta *StructMeta) {
 	if vm.structs == nil {
@@ -614,6 +640,14 @@ func (vm *VM) stepOne(f *Frame, ch *compiler.Chunk, op compiler.Op) (done bool, 
 		f.IP++
 		name := ch.Consts[nameIdx].Str
 		meta := vm.structs[name]
+		if meta == nil {
+			if i := strings.LastIndex(name, "."); i >= 0 {
+				if bare := vm.structs[name[i+1:]]; bare != nil {
+					meta = &StructMeta{Name: name, Names: bare.Names}
+					vm.structs[name] = meta
+				}
+			}
+		}
 		obj := vm.newStructObj(meta, nfields)
 		for i := nfields - 1; i >= 0; i-- {
 			obj.Fields[i] = vm.pop()
@@ -818,6 +852,30 @@ func (vm *VM) stepOne(f *Frame, ch *compiler.Chunk, op compiler.Op) (done bool, 
 		vm.openUpvals = kept
 		vm.stack[vm.sp-1-n] = vm.stack[vm.sp-1]
 		vm.sp -= n
+
+	case compiler.OP_DYN_METHOD:
+		mIdx := ch.ReadOperand16(f.IP)
+		f.IP += 2
+		tIdx := ch.ReadOperand16(f.IP)
+		f.IP += 2
+		method := ch.Consts[mIdx].Str
+		trait := ch.Consts[tIdx].Str
+		vm.sp--
+		recv := vm.stack[vm.sp]
+		if recv.K != KObj || recv.Obj == nil || recv.Obj.Meta == nil {
+			panic(vm.runtimeError(CodeDynMethod, "dynamic dispatch needs a struct value, got '"+FormatValue(recv)+"'"))
+		}
+		name := recv.Obj.Meta.Name
+		var mval Value
+		if idx, ok := vm.globalIdx[name+"."+method]; ok && idx < len(vm.globals) {
+			mval = vm.globals[idx]
+		} else if key, ok := vm.findTraitMethod(trait, method); ok {
+			mval = vm.globals[vm.globalIdx[key]]
+		} else {
+			panic(vm.runtimeError(CodeDynMethod, "type '"+name+"' has no method '"+method+"' for trait '"+trait+"'"))
+		}
+		vm.push(mval)
+		vm.push(recv)
 
 	case compiler.OP_TRY:
 		v := vm.peek()

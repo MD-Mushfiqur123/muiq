@@ -69,6 +69,7 @@ const (
 	OP_MATCH_TAG
 	OP_TRY
 	OP_POP_UNDER
+	OP_DYN_METHOD
 )
 
 var opNames = map[Op]string{
@@ -125,6 +126,7 @@ var opNames = map[Op]string{
 	OP_MATCH_TAG:     "MATCH_TAG",
 	OP_TRY:           "TRY",
 	OP_POP_UNDER:     "POP_UNDER",
+	OP_DYN_METHOD:    "DYN_METHOD",
 }
 
 func (o Op) String() string {
@@ -143,6 +145,8 @@ func (o Op) OperandBytes() int {
 		return 3
 	case OP_NEW_ENUM, OP_MATCH_TAG:
 		return 3
+	case OP_DYN_METHOD:
+		return 4
 	case OP_LOAD_LOCAL, OP_STORE_LOCAL, OP_GET_UPVALUE, OP_SET_UPVALUE,
 		OP_CALL, OP_GET_FIELD, OP_SET_FIELD, OP_PUSH_I8, OP_POP_UNDER:
 		return 1

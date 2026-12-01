@@ -112,7 +112,7 @@ func (p *Parser) synchronize() {
 		case lexer.SEMICOLON:
 			p.advance()
 			return
-		case lexer.RBRACE, lexer.FN, lexer.STRUCT, lexer.ENUM, lexer.LET, lexer.RETURN, lexer.IF, lexer.WHILE, lexer.FOR, lexer.IMPORT:
+		case lexer.RBRACE, lexer.FN, lexer.STRUCT, lexer.ENUM, lexer.TRAIT, lexer.IMPL, lexer.LET, lexer.RETURN, lexer.IF, lexer.WHILE, lexer.FOR, lexer.IMPORT:
 			return
 		}
 		p.advance()
@@ -170,11 +170,142 @@ func (p *Parser) parseDeclaration() ast.Stmt {
 		return p.parseStructDecl()
 	case lexer.ENUM:
 		return p.parseEnumDecl()
+	case lexer.TRAIT:
+		return p.parseTraitDecl()
+	case lexer.IMPL:
+		return p.parseImplDecl()
 	case lexer.IMPORT:
 		return p.parseImport()
 	default:
 		return p.parseStatement()
 	}
+}
+
+// parseTraitDecl parses `trait Name { fn m(self, ...) -> T [body], ... }`.
+// Methods without a body are abstract; each gets an auto-inserted `self`
+// receiver typed as the trait.
+func (p *Parser) parseTraitDecl() ast.Stmt {
+	p.advance()
+	name := p.expect(lexer.IDENT, "trait name")
+	p.expect(lexer.LBRACE, "'{' after trait name")
+	decl := &ast.TraitDecl{
+		Name:    name.Lexeme,
+		NamePos: ast.Pos{Line: name.Line, Col: name.Col},
+	}
+	for p.cur().Kind != lexer.RBRACE && p.cur().Kind != lexer.EOF {
+		p.skipSemis()
+		if p.cur().Kind == lexer.RBRACE || p.cur().Kind == lexer.EOF {
+			break
+		}
+		if p.cur().Kind != lexer.FN {
+			p.error("expected 'fn' in trait body")
+			p.advance()
+			continue
+		}
+		m := p.parseTraitMethod(decl.Name, true)
+		decl.Methods = append(decl.Methods, m)
+		p.skipSemis()
+	}
+	p.expect(lexer.RBRACE, "'}' to close trait")
+	return decl
+}
+
+// parseImplDecl parses `impl Trait for Struct { fn m(self, ...) { ... } }`.
+// Every method gets an auto-inserted `self` receiver typed as the struct.
+func (p *Parser) parseImplDecl() ast.Stmt {
+	p.advance()
+	tname := p.expect(lexer.IDENT, "trait name")
+	p.expect(lexer.FOR, "'for' after trait name in impl")
+	sname := p.expect(lexer.IDENT, "struct name")
+	for p.cur().Kind == lexer.DOT {
+		p.advance()
+		part := p.expect(lexer.IDENT, "struct name after '.'")
+		sname.Lexeme += "." + part.Lexeme
+	}
+	if strings.Contains(sname.Lexeme, ".") {
+		p.error("traits can only be implemented for structs declared in the same file")
+	}
+	p.expect(lexer.LBRACE, "'{' after struct name in impl")
+	decl := &ast.ImplDecl{
+		Trait:    tname.Lexeme,
+		Type:     sname.Lexeme,
+		TraitPos: ast.Pos{Line: tname.Line, Col: tname.Col},
+		TypePos:  ast.Pos{Line: sname.Line, Col: sname.Col},
+	}
+	for p.cur().Kind != lexer.RBRACE && p.cur().Kind != lexer.EOF {
+		p.skipSemis()
+		if p.cur().Kind == lexer.RBRACE || p.cur().Kind == lexer.EOF {
+			break
+		}
+		if p.cur().Kind != lexer.FN {
+			p.error("expected 'fn' in impl body")
+			p.advance()
+			continue
+		}
+		m := p.parseTraitMethod(sname.Lexeme, false)
+		decl.Methods = append(decl.Methods, m)
+		p.skipSemis()
+	}
+	p.expect(lexer.RBRACE, "'}' to close impl")
+	return decl
+}
+
+// parseTraitMethod parses a method inside a trait or impl body: `fn
+// name(self [, params...]) [-> T] [block]`. `self` may be untyped; the
+// receiver is auto-inserted as local 0 with the given type name.
+func (p *Parser) parseTraitMethod(recvType string, allowNoBody bool) *ast.FnDecl {
+	p.advance()
+	name := p.expect(lexer.IDENT, "method name")
+	params := p.parseTraitParams()
+	if len(params) > 0 && params[0].Name == "self" {
+		params = params[1:]
+	}
+	var ret *ast.TypeAnn
+	if p.match(lexer.ARROW) {
+		ret = p.parseType()
+	}
+	var body *ast.Block
+	if allowNoBody && p.cur().Kind != lexer.LBRACE {
+		p.match(lexer.SEMICOLON)
+	} else {
+		body = p.parseBlock()
+	}
+	return &ast.FnDecl{
+		Name:     name.Lexeme,
+		NamePos:  ast.Pos{Line: name.Line, Col: name.Col},
+		Receiver: &ast.Param{Name: "self", Type: &ast.TypeAnn{Kind: ast.TypeSimple, Name: recvType}, Pos: ast.Pos{Line: name.Line, Col: name.Col}},
+		Params:   params,
+		Ret:      ret,
+		Body:     body,
+	}
+}
+
+// parseTraitParams is parseParams with an untyped `self` allowed as
+// the first parameter (its type is the trait or struct being declared).
+func (p *Parser) parseTraitParams() []ast.Param {
+	p.expect(lexer.LPAREN, "'(' after method name")
+	var params []ast.Param
+	first := true
+	for p.cur().Kind != lexer.RPAREN && p.cur().Kind != lexer.EOF {
+		n := p.expect(lexer.IDENT, "parameter name")
+		var ty *ast.TypeAnn
+		if p.match(lexer.COLON) {
+			ty = p.parseType()
+		} else if !(first && n.Lexeme == "self") {
+			p.error("':' after parameter name")
+		}
+		params = append(params, ast.Param{
+			Name: n.Lexeme,
+			Type: ty,
+			Pos:  ast.Pos{Line: n.Line, Col: n.Col},
+		})
+		first = false
+		if !p.match(lexer.COMMA) {
+			break
+		}
+	}
+	p.expect(lexer.RPAREN, "')' after parameters")
+	return params
 }
 
 func (p *Parser) parseImport() ast.Stmt {
@@ -411,21 +542,30 @@ func (p *Parser) parseStructDecl() ast.Stmt {
 }
 
 // parseTypeParams parses '[T, U]' after a fn/struct name, if present.
-func (p *Parser) parseTypeParams() []string {
+func (p *Parser) parseTypeParams() []*ast.TypeParam {
 	if p.cur().Kind != lexer.LBRACKET || p.peek().Kind != lexer.IDENT {
 		return nil
 	}
 	p.advance()
-	var names []string
+	var tps []*ast.TypeParam
 	for p.cur().Kind != lexer.RBRACKET && p.cur().Kind != lexer.EOF {
 		n := p.expect(lexer.IDENT, "type parameter name")
-		names = append(names, n.Lexeme)
+		tp := &ast.TypeParam{Name: n.Lexeme, Pos: ast.Pos{Line: n.Line, Col: n.Col}}
+		if p.match(lexer.COLON) {
+			b := p.expect(lexer.IDENT, "trait bound")
+			tp.Bounds = append(tp.Bounds, b.Lexeme)
+			for p.match(lexer.PLUS) {
+				b = p.expect(lexer.IDENT, "trait bound")
+				tp.Bounds = append(tp.Bounds, b.Lexeme)
+			}
+		}
+		tps = append(tps, tp)
 		if !p.match(lexer.COMMA) {
 			break
 		}
 	}
 	p.expect(lexer.RBRACKET, "']' to close type parameters")
-	return names
+	return tps
 }
 
 func (p *Parser) parseType() *ast.TypeAnn {

@@ -18,6 +18,8 @@ const (
 	IMPORT
 	ENUM
 	MATCH
+	TRAIT
+	IMPL
 	IF
 	ELSE
 	WHILE
@@ -84,6 +86,8 @@ var kindNames = map[Kind]string{
 	IMPORT:    "import",
 	ENUM:      "enum",
 	MATCH:     "match",
+	TRAIT:     "trait",
+	IMPL:      "impl",
 	IF:        "if",
 	ELSE:      "else",
 	WHILE:     "while",
@@ -144,6 +148,8 @@ var keywords = map[string]Kind{
 	"import": IMPORT,
 	"enum":   ENUM,
 	"match":  MATCH,
+	"trait":  TRAIT,
+	"impl":   IMPL,
 	"if":     IF,
 	"else":   ELSE,
 	"while":  WHILE,
