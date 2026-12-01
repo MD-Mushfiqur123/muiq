@@ -8,8 +8,9 @@
 Muiq is a statically-typed scripting language with a hand-written lexer, a
 Pratt parser, a type checker, a bytecode compiler, a stack-based VM, and its
 own mark-and-sweep garbage collector — written from scratch in Go. It ships
-struct methods, modules, maps, closures, and a REPL; the [roadmap](ROADMAP.md)
-adds generics, enums + pattern matching, traits, a stdlib, and concurrency.
+struct methods, modules, enums with `match` + exhaustiveness checking, a
+`Result`/`?` error model, maps, closures, and a REPL; the
+[roadmap](ROADMAP.md) adds generics, traits, a stdlib, and concurrency.
 
 ```muiq
 struct Point {

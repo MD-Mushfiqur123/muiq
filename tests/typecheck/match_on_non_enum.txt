@@ -1,0 +1,8 @@
+fn main() {
+    let x = match 5 {
+        1 => 2
+    }
+    print(x)
+}
+---
+MQ3003: match expects an enum value, got 'int' (2:19)

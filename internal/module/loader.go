@@ -192,6 +192,16 @@ func (l *Loader) collectExports(mod *Loaded, prog *ast.Program, ch *checker.Chec
 				mod.Structs[st.Name] = s
 				mod.Exports[st.Name] = s
 			}
+		case *ast.EnumDecl:
+			et, ok := ch.Enums()[st.Name]
+			if !ok || !isExported(st.Name) {
+				continue
+			}
+			mod.Exports[st.Name] = et
+			for _, vname := range et.Variants {
+				ft := checker.FuncType{Params: et.FieldTypes[vname], Ret: et}
+				mod.Exports[vname] = ft
+			}
 		}
 	}
 }

@@ -64,6 +64,11 @@ const (
 	OP_GC_COLLECT
 
 	OP_PUSH_I8
+
+	OP_NEW_ENUM
+	OP_MATCH_TAG
+	OP_TRY
+	OP_POP_UNDER
 )
 
 var opNames = map[Op]string{
@@ -116,6 +121,10 @@ var opNames = map[Op]string{
 	OP_LEN:           "LEN",
 	OP_GC_COLLECT:    "GC_COLLECT",
 	OP_PUSH_I8:       "PUSH_I8",
+	OP_NEW_ENUM:      "NEW_ENUM",
+	OP_MATCH_TAG:     "MATCH_TAG",
+	OP_TRY:           "TRY",
+	OP_POP_UNDER:     "POP_UNDER",
 }
 
 func (o Op) String() string {
@@ -132,8 +141,10 @@ func (o Op) OperandBytes() int {
 		return 2
 	case OP_NEW_STRUCT:
 		return 3
+	case OP_NEW_ENUM, OP_MATCH_TAG:
+		return 3
 	case OP_LOAD_LOCAL, OP_STORE_LOCAL, OP_GET_UPVALUE, OP_SET_UPVALUE,
-		OP_CALL, OP_GET_FIELD, OP_SET_FIELD, OP_PUSH_I8:
+		OP_CALL, OP_GET_FIELD, OP_SET_FIELD, OP_PUSH_I8, OP_POP_UNDER:
 		return 1
 	}
 	return 0

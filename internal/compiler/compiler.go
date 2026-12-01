@@ -21,21 +21,35 @@ type fnState struct {
 	scopeDepth int
 }
 
+type variantInfo struct {
+	Enum  string
+	Tag   int
+	Arity int
+}
+
 type Compiler struct {
-	stack   []*fnState
-	globals map[string]int
-	structs map[string][]string
-	methods map[string]string
-	prefix  string
-	errs    []lexer.Error
+	stack    []*fnState
+	globals  map[string]int
+	structs  map[string][]string
+	methods  map[string]string
+	enums    map[string][]string
+	variants map[string]variantInfo
+	prefix   string
+	errs     []lexer.Error
 }
 
 func New() *Compiler {
-	return &Compiler{
-		globals: map[string]int{},
-		structs: map[string][]string{},
-		methods: map[string]string{},
+	c := &Compiler{
+		globals:  map[string]int{},
+		structs:  map[string][]string{},
+		methods:  map[string]string{},
+		enums:    map[string][]string{},
+		variants: map[string]variantInfo{},
 	}
+	c.enums["Result"] = []string{"Ok", "Err"}
+	c.variants["Ok"] = variantInfo{Enum: "Result", Tag: 0, Arity: 1}
+	c.variants["Err"] = variantInfo{Enum: "Result", Tag: 1, Arity: 1}
+	return c
 }
 
 func (c *Compiler) Errors() []lexer.Error { return c.errs }
@@ -50,6 +64,8 @@ func (c *Compiler) SetPrefix(prefix string) { c.prefix = prefix }
 
 func (c *Compiler) Structs() map[string][]string { return c.structs }
 
+func (c *Compiler) Enums() map[string][]string { return c.enums }
+
 func (c *Compiler) Inherit(prev *Compiler) {
 	for k, v := range prev.structs {
 		if _, ok := c.structs[k]; !ok {
@@ -59,6 +75,16 @@ func (c *Compiler) Inherit(prev *Compiler) {
 	for k, v := range prev.methods {
 		if _, ok := c.methods[k]; !ok {
 			c.methods[k] = v
+		}
+	}
+	for k, v := range prev.enums {
+		if _, ok := c.enums[k]; !ok {
+			c.enums[k] = v
+		}
+	}
+	for k, v := range prev.variants {
+		if _, ok := c.variants[k]; !ok {
+			c.variants[k] = v
 		}
 	}
 }
@@ -108,6 +134,24 @@ func (c *Compiler) collectDecls(prog *ast.Program) {
 				names = append(names, f.Name)
 			}
 			c.structs[st.Name] = names
+		case *ast.EnumDecl:
+			key := c.globalKey(st.Name)
+			var names []string
+			for i, v := range st.Variants {
+				names = append(names, v.Name)
+				info := variantInfo{Enum: key, Tag: i, Arity: len(v.Types)}
+				if _, exists := c.variants[v.Name]; !exists {
+					c.variants[v.Name] = info
+				}
+				if c.prefix != "" {
+					if _, exists := c.variants[c.prefix+"."+v.Name]; !exists {
+						c.variants[c.prefix+"."+v.Name] = info
+					}
+				}
+			}
+			if _, exists := c.enums[key]; !exists {
+				c.enums[key] = names
+			}
 		}
 	}
 }
@@ -272,6 +316,7 @@ func (c *Compiler) compileStmt(s ast.Stmt) {
 	case *ast.FnDecl:
 		c.compileFnDecl(st)
 	case *ast.StructDecl:
+	case *ast.EnumDecl:
 	case *ast.Block:
 		c.compileBlock(st)
 	}
@@ -445,18 +490,28 @@ func (c *Compiler) compileBlock(b *ast.Block) {
 
 func (c *Compiler) compileBlockValue(b *ast.Block) {
 	c.beginScope()
+	nLocals := len(c.cur().locals)
+	var valExpr ast.Expr
 	for i, s := range b.Stmts {
 		if i == len(b.Stmts)-1 {
 			if es, ok := s.(*ast.ExprStmt); ok {
-				c.compileExpr(es.X)
-				c.endScopeNoPops()
-				return
+				valExpr = es.X
+				continue
 			}
 		}
 		c.compileStmt(s)
 	}
-	c.emit(OP_NIL, c.pos(b))
+	if valExpr != nil {
+		c.compileExpr(valExpr)
+	} else {
+		c.emit(OP_NIL, c.pos(b))
+	}
+	popped := len(c.cur().locals) - nLocals
+	if popped > 0 {
+		c.emitOp1(OP_POP_UNDER, byte(popped), c.pos(b))
+	}
 	c.endScopeNoPops()
+	c.cur().locals = c.cur().locals[:nLocals]
 }
 
 func (c *Compiler) compileExpr(e ast.Expr) {
@@ -544,6 +599,11 @@ func (c *Compiler) compileExpr(e ast.Expr) {
 		c.emitOp2(OP_NEW_MAP, uint16(len(ex.Keys)), line)
 	case *ast.StructLit:
 		c.compileStructLit(ex)
+	case *ast.MatchExpr:
+		c.compileMatch(ex)
+	case *ast.Try:
+		c.compileExpr(ex.X)
+		c.emit(OP_TRY, line)
 	case *ast.FnExpr:
 		idx := c.compileFunction("<anonymous>", ex.Params, ex.Ret, ex.Body)
 		c.emitOp2(OP_MAKE_CLOSURE, idx, line)
@@ -568,6 +628,12 @@ func (c *Compiler) compileName(name string, line int, pos ast.Pos) {
 			c.emitOp2(OP_LOAD_GLOBAL, uint16(idx), line)
 			return
 		}
+	}
+	if vi, ok := c.variants[name]; ok && vi.Arity == 0 {
+		idx := c.chunk().AddConst(Const{Kind: ConstEnum, Str: vi.Enum, Int: int64(vi.Tag)})
+		c.emitOp2(OP_NEW_ENUM, idx, line)
+		c.chunk().WriteB(0, line)
+		return
 	}
 	c.errorAt(CodeMissingDecl, "undefined variable '"+name+"'", pos)
 	c.emit(OP_NIL, line)
@@ -654,8 +720,82 @@ func (c *Compiler) fieldOrdinal(f *ast.Field) byte {
 	return 0
 }
 
+func (c *Compiler) compileVariantConstruct(ex *ast.Call, vi variantInfo) {
+	line := c.pos(ex)
+	for _, a := range ex.Args {
+		c.compileExpr(a)
+	}
+	if len(ex.Args) > 255 {
+		c.errorAt(CodeMissingDecl, "too many arguments", ex.LParen)
+	}
+	idx := c.chunk().AddConst(Const{Kind: ConstEnum, Str: vi.Enum, Int: int64(vi.Tag)})
+	c.emitOp2(OP_NEW_ENUM, idx, line)
+	c.chunk().WriteB(byte(len(ex.Args)), line)
+}
+
+func (c *Compiler) compileMatch(ex *ast.MatchExpr) {
+	line := c.pos(ex)
+	c.compileExpr(ex.Scrutinee)
+	var endJumps []int
+	for _, arm := range ex.Arms {
+		if arm.Pattern.Wildcard {
+			c.compileExpr(arm.Body)
+			c.emitOp1(OP_POP_UNDER, 1, line)
+			endJumps = append(endJumps, c.emitOp2(OP_JUMP, 0, line))
+			break
+		}
+		tag := 255
+		if vi, ok := c.variants[arm.Pattern.Variant]; ok {
+			tag = vi.Tag
+		}
+		c.emit(OP_DUP, line)
+		tagAt := c.emitMatchTag(byte(tag), line)
+		c.beginScope()
+		armLocals := len(c.cur().locals)
+		c.addLocal("", line)
+		for i, b := range arm.Pattern.Bindings {
+			c.emitOp1(OP_LOAD_LOCAL, byte(armLocals), line)
+			c.emitOp1(OP_GET_FIELD, byte(i), line)
+			c.addLocal(b, line)
+		}
+		c.compileExpr(arm.Body)
+		popped := len(c.cur().locals) - armLocals
+		if popped == 0 {
+			popped = 1
+		}
+		c.emitOp1(OP_POP_UNDER, byte(popped), line)
+		c.endScopeNoPops()
+		c.cur().locals = c.cur().locals[:armLocals]
+		endJumps = append(endJumps, c.emitOp2(OP_JUMP, 0, line))
+		c.patchMatchTag(tagAt)
+	}
+	c.emit(OP_NIL, line)
+	for _, j := range endJumps {
+		c.patchJump(j)
+	}
+}
+
+func (c *Compiler) emitMatchTag(tag byte, line int) int {
+	at := c.chunk().WriteOp(OP_MATCH_TAG, line)
+	c.chunk().WriteB(tag, line)
+	c.chunk().WriteOperand(0, line)
+	return at
+}
+
+func (c *Compiler) patchMatchTag(at int) {
+	offset := len(c.chunk().Code) - at - 4
+	c.chunk().Code[at+2] = byte(offset >> 8)
+	c.chunk().Code[at+3] = byte(offset)
+}
+
 func (c *Compiler) compileCall(ex *ast.Call) {
 	line := c.pos(ex)
+	if id, ok := ex.Callee.(*ast.Ident); ok {
+		if vi, isv := c.variants[id.Name]; isv {
+			c.compileVariantConstruct(ex, vi)
+			return
+		}
+	}
 	if id, ok := ex.Callee.(*ast.Ident); ok && id.Name == "print" && len(ex.Args) == 1 {
 		c.compileExpr(ex.Args[0])
 		c.emit(OP_PRINT, line)
@@ -688,6 +828,12 @@ func (c *Compiler) compileCall(ex *ast.Call) {
 		return
 	}
 	if fld, ok := ex.Callee.(*ast.Field); ok {
+		if id, ok := fld.X.(*ast.Ident); ok {
+			if vi, isv := c.variants[id.Name+"."+fld.Name]; isv {
+				c.compileVariantConstruct(ex, vi)
+				return
+			}
+		}
 		if id, ok := fld.X.(*ast.Ident); ok && id.Name == "gc" && fld.Name == "collect" && len(ex.Args) == 0 {
 			c.emit(OP_GC_COLLECT, line)
 			return

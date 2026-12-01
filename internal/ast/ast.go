@@ -181,6 +181,51 @@ type StructDecl struct {
 func (s *StructDecl) Position() Pos { return s.NamePos }
 func (s *StructDecl) stmtNode()     {}
 
+type EnumVariant struct {
+	Name  string
+	Types []*TypeAnn
+	Pos   Pos
+}
+
+type EnumDecl struct {
+	Name     string
+	NamePos  Pos
+	Variants []EnumVariant
+}
+
+func (s *EnumDecl) Position() Pos { return s.NamePos }
+func (s *EnumDecl) stmtNode()     {}
+
+type MatchPat struct {
+	Wildcard bool
+	Variant  string
+	Bindings []string
+	Pos      Pos
+}
+
+type MatchArm struct {
+	Pattern MatchPat
+	Body    Expr
+}
+
+type MatchExpr struct {
+	Scrutinee   Expr
+	Arms        []MatchArm
+	HasCatchAll bool
+	MatchPos    Pos
+}
+
+func (e *MatchExpr) Position() Pos { return e.MatchPos }
+func (e *MatchExpr) exprNode()     {}
+
+type Try struct {
+	X   Expr
+	Pos Pos
+}
+
+func (e *Try) Position() Pos { return e.Pos }
+func (e *Try) exprNode()     {}
+
 type IntLit struct {
 	Value  int64
 	LitPos Pos

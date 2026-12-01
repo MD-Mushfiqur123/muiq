@@ -1,0 +1,40 @@
+enum Shape { Circle(float), Point }
+fn main() {
+    let s = Circle(2.0)
+    let x = match s {
+        Circle(r) => r * 2.0,
+        Point => 0.0
+    }
+    print(x)
+}
+---
+== function <script> (arity 0, locals 1, upvals 0) ==
+0000  MAKE_CLOSURE         0  fn main
+== function main (arity 0, locals 4, upvals 0) ==
+0000  PUSH_CONST           0  float 2
+0003  NEW_ENUM             1 arity=1  enum Shape tag 0
+0007  LOAD_LOCAL           1
+0009  DUP             
+0010  MATCH_TAG        tag=0 -> 0029
+0014  LOAD_LOCAL           2
+0016  GET_FIELD            0
+0018  LOAD_LOCAL           3
+0020  PUSH_CONST           0  float 2
+0023  MUL             
+0024  POP_UNDER            2
+0026  JUMP                14
+0029  DUP             
+0030  MATCH_TAG        tag=1 -> 0042
+0034  PUSH_CONST           2  float 0
+0037  POP_UNDER            1
+0039  JUMP                 1
+0042  NIL             
+0043  LOAD_LOCAL           2
+0045  PRINT           
+0046  POP             
+0047  NIL             
+0048  RETURN          
+0003  STORE_GLOBAL         0
+0006  POP             
+0007  NIL             
+0008  RETURN          

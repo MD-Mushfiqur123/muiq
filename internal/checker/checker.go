@@ -19,9 +19,10 @@ const (
 	TStr
 	TVoid
 	TNil
+	TAny
 )
 
-var primNames = [...]string{"int", "float", "bool", "str", "void", "nil"}
+var primNames = [...]string{"int", "float", "bool", "str", "void", "nil", "any"}
 
 func (p Prim) String() string { return primNames[p] }
 
@@ -54,6 +55,27 @@ type StructType struct {
 }
 
 func (s *StructType) String() string { return s.Name }
+
+// EnumType is a tagged union: Variants lists variant names in
+// declaration order (the tag is the index), FieldTypes maps each
+// variant to its payload types.
+type EnumType struct {
+	Name       string
+	Variants   []string
+	FieldTypes map[string][]Type
+	Pos        ast.Pos
+}
+
+func (e *EnumType) String() string { return e.Name }
+
+// BuiltinResult is the error-handling enum every checker and compiler
+// pre-registers: `enum Result { Ok(any), Err(any) }`. Payloads are
+// erased to any until M4 generics make Result a library type.
+var BuiltinResult = &EnumType{
+	Name:       "Result",
+	Variants:   []string{"Ok", "Err"},
+	FieldTypes: map[string][]Type{"Ok": {TAny}, "Err": {TAny}},
+}
 
 type FuncType struct {
 	Params []Type
@@ -112,6 +134,7 @@ const (
 	CodeReturnOutside = 3006
 	CodeNotCallable   = 3007
 	CodeBadPlacement  = 3008
+	CodeNonExhaustive = 3009
 )
 
 type scope struct {
@@ -161,6 +184,8 @@ type methodKey struct {
 
 type Checker struct {
 	structs       map[string]*StructType
+	enums         map[string]*EnumType
+	variantOwner  map[string]string
 	fns           map[string]*FuncType
 	fnDecls       map[string]*ast.FnDecl
 	methods       map[string]map[string]*FuncType
@@ -175,8 +200,10 @@ type Checker struct {
 }
 
 func New() *Checker {
-	return &Checker{
+	c := &Checker{
 		structs:       map[string]*StructType{},
+		enums:         map[string]*EnumType{},
+		variantOwner:  map[string]string{},
 		fns:           map[string]*FuncType{},
 		fnDecls:       map[string]*ast.FnDecl{},
 		methods:       map[string]map[string]*FuncType{},
@@ -186,6 +213,10 @@ func New() *Checker {
 		topVars:       map[string]Type{},
 		checkedBodies: map[string]bool{},
 	}
+	c.enums[BuiltinResult.Name] = BuiltinResult
+	c.variantOwner["Ok"] = BuiltinResult.Name
+	c.variantOwner["Err"] = BuiltinResult.Name
+	return c
 }
 
 func (c *Checker) Inherit(prev *Checker) {
@@ -199,6 +230,16 @@ func (c *Checker) Inherit(prev *Checker) {
 	for k, v := range prev.structs {
 		if _, ok := c.structs[k]; !ok {
 			c.structs[k] = v
+		}
+	}
+	for k, v := range prev.enums {
+		if _, ok := c.enums[k]; !ok {
+			c.enums[k] = v
+		}
+	}
+	for k, v := range prev.variantOwner {
+		if _, ok := c.variantOwner[k]; !ok {
+			c.variantOwner[k] = v
 		}
 	}
 	for k, v := range prev.methods {
@@ -221,6 +262,8 @@ func (c *Checker) Inherit(prev *Checker) {
 func (c *Checker) Errors() []lexer.Error { return c.errs }
 
 func (c *Checker) Structs() map[string]*StructType { return c.structs }
+
+func (c *Checker) Enums() map[string]*EnumType { return c.enums }
 
 func (c *Checker) FnType(name string) (*FuncType, bool) {
 	ft, ok := c.fns[name]
@@ -308,6 +351,8 @@ func (c *Checker) Check(prog *ast.Program) {
 		switch st := d.(type) {
 		case *ast.StructDecl:
 			c.registerStruct(st)
+		case *ast.EnumDecl:
+			c.registerEnum(st)
 		}
 	}
 	for _, d := range prog.Decls {
@@ -322,7 +367,7 @@ func (c *Checker) Check(prog *ast.Program) {
 	}
 	for _, d := range prog.Decls {
 		switch d.(type) {
-		case *ast.StructDecl, *ast.FnDecl:
+		case *ast.StructDecl, *ast.EnumDecl, *ast.FnDecl:
 			continue
 		}
 		c.checkStmt(d)
@@ -381,6 +426,37 @@ func (c *Checker) registerStruct(st *ast.StructDecl) {
 	}
 }
 
+func (c *Checker) registerEnum(st *ast.EnumDecl) {
+	pos := st.NamePos
+	if _, ok := c.enums[st.Name]; ok {
+		c.errorAt(CodeDuplicate, "duplicate declaration of enum '"+st.Name+"'", pos)
+		return
+	}
+	if _, ok := c.structs[st.Name]; ok {
+		c.errorAt(CodeDuplicate, "duplicate declaration: '"+st.Name+"' is already a struct", pos)
+		return
+	}
+	et := &EnumType{Name: st.Name, Pos: pos, FieldTypes: map[string][]Type{}}
+	c.enums[st.Name] = et
+	for _, v := range st.Variants {
+		if owner, clash := c.variantOwner[v.Name]; clash {
+			c.errorAt(CodeDuplicate, "duplicate variant '"+v.Name+"' (already defined on enum '"+owner+"'; variant names must be unique across enums)", v.Pos)
+			continue
+		}
+		if _, clash := c.structs[v.Name]; clash {
+			c.errorAt(CodeDuplicate, "variant '"+v.Name+"' clashes with struct '"+v.Name+"'", v.Pos)
+			continue
+		}
+		var fields []Type
+		for _, t := range v.Types {
+			fields = append(fields, c.resolveType(t))
+		}
+		et.Variants = append(et.Variants, v.Name)
+		et.FieldTypes[v.Name] = fields
+		c.variantOwner[v.Name] = st.Name
+	}
+}
+
 func (c *Checker) registerMethod(st *ast.FnDecl) {
 	recv := st.Receiver
 	rt := c.resolveType(recv.Type)
@@ -426,6 +502,10 @@ func (c *Checker) registerMethod(st *ast.FnDecl) {
 func (c *Checker) registerFn(st *ast.FnDecl) {
 	if _, ok := c.fns[st.Name]; ok {
 		c.errorAt(CodeDuplicate, "duplicate declaration of function '"+st.Name+"'", st.NamePos)
+		return
+	}
+	if _, ok := c.enums[st.Name]; ok {
+		c.errorAt(CodeDuplicate, "duplicate declaration: '"+st.Name+"' is already an enum", st.NamePos)
 		return
 	}
 	var params []Type
@@ -482,14 +562,20 @@ func (c *Checker) resolveType(t *ast.TypeAnn) Type {
 		if s, ok := c.structs[t.Name]; ok {
 			return s
 		}
+		if et, ok := c.enums[t.Name]; ok {
+			return et
+		}
 		c.errorAt(CodeUndefined, "unknown type '"+t.Name+"'"+c.suggest(t.Name, c.knownTypeNames()), t.Pos)
 		return TVoid
 	}
 }
 
 func (c *Checker) knownTypeNames() map[string]bool {
-	m := map[string]bool{"int": true, "float": true, "bool": true, "str": true, "void": true, "nil": true}
+	m := map[string]bool{"int": true, "float": true, "bool": true, "str": true, "void": true, "nil": true, "Result": true}
 	for k := range c.structs {
+		m[k] = true
+	}
+	for k := range c.enums {
 		m[k] = true
 	}
 	return m
@@ -501,6 +587,9 @@ func (c *Checker) knownNames() map[string]bool {
 		m[k] = true
 	}
 	for k := range c.structs {
+		m[k] = true
+	}
+	for k := range c.variantOwner {
 		m[k] = true
 	}
 	for sc := c.scopes; sc != nil; sc = sc.parent {
@@ -586,7 +675,7 @@ func (c *Checker) checkStmt(s ast.Stmt) {
 			c.checkStmt(s2)
 		}
 		c.scopes = c.scopes.parent
-	case *ast.StructDecl, *ast.ImportStmt:
+	case *ast.StructDecl, *ast.EnumDecl, *ast.ImportStmt:
 	}
 }
 
@@ -663,6 +752,9 @@ func typesCompatible(want, got Type, allowWiden bool) bool {
 	if want == nil || got == nil {
 		return true
 	}
+	if want == TAny || got == TAny {
+		return true
+	}
 	if sameType(want, got) {
 		return true
 	}
@@ -718,6 +810,10 @@ func funcTypeEqual(a, b *FuncType) bool {
 }
 
 func sameType(a, b Type) bool {
+	if ae, ok := a.(*EnumType); ok {
+		be, ok := b.(*EnumType)
+		return ok && ae.Name == be.Name
+	}
 	if af, ok := funcTypeOf(a); ok {
 		bf, ok := funcTypeOf(b)
 		return ok && funcTypeEqual(af, bf)
@@ -767,6 +863,15 @@ func (c *Checker) checkExpr(e ast.Expr, expected *Type) Type {
 	case *ast.Ident:
 		t := c.lookupIdent(ex.Name)
 		if t == nil {
+			if ename, isv := c.variantOwner[ex.Name]; isv {
+				etv := c.enums[ename]
+				if len(etv.FieldTypes[ex.Name]) == 0 {
+					c.matchExpected(expected, etv, ex.IdPos)
+					return etv
+				}
+				c.errorAt(CodeUndefined, "enum variant '"+ex.Name+"' is not a value — construct it with '"+ex.Name+"(...)'", ex.IdPos)
+				return TVoid
+			}
 			c.errorAt(CodeUndefined, "undefined variable '"+ex.Name+"'"+c.suggest(ex.Name, c.knownNames()), ex.IdPos)
 			return TVoid
 		}
@@ -914,6 +1019,10 @@ func (c *Checker) checkExpr(e ast.Expr, expected *Type) Type {
 		return arr
 	case *ast.StructLit:
 		return c.checkStructLit(ex)
+	case *ast.MatchExpr:
+		return c.checkMatch(ex, expected)
+	case *ast.Try:
+		return c.checkTry(ex)
 	case *ast.FnExpr:
 		return c.checkFnExpr(ex)
 	}
@@ -956,6 +1065,9 @@ func (c *Checker) binaryResult(ex *ast.Binary, lt, rt Type) Type {
 		}
 		return TBool
 	case "<", "<=", ">", ">=":
+		if lt == TAny || rt == TAny {
+			return TBool
+		}
 		if (lt == TStr && rt == TStr) || (isNumeric(lt) && isNumeric(rt)) {
 			return TBool
 		}
@@ -973,6 +1085,12 @@ func (c *Checker) binaryResult(ex *ast.Binary, lt, rt Type) Type {
 }
 
 func (c *Checker) arithResult(ex *ast.Binary, lt, rt Type) Type {
+	if lt == TAny || rt == TAny {
+		if lt == TFloat || rt == TFloat {
+			return TFloat
+		}
+		return TInt
+	}
 	if !isNumeric(lt) {
 		c.errorAt(CodeTypeMismatch, "'"+ex.Op+"' expects numbers, got '"+lt.String()+"'", ex.L.Position())
 		return TVoid
@@ -1009,6 +1127,11 @@ func (c *Checker) checkAssign(ex *ast.Assign) Type {
 }
 
 func (c *Checker) checkCall(ex *ast.Call) Type {
+	if id, ok := ex.Callee.(*ast.Ident); ok {
+		if ename, isv := c.variantOwner[id.Name]; isv {
+			return c.checkVariantCall(ex, id.Name, ename)
+		}
+	}
 	if fld, ok := ex.Callee.(*ast.Field); ok {
 		if id, isId := fld.X.(*ast.Ident); !isId || id.Name != "gc" {
 			return c.checkMethodCall(fld, ex)
@@ -1138,6 +1261,120 @@ func (c *Checker) checkMethodCall(fld *ast.Field, ex *ast.Call) Type {
 		c.checkExpr(a, want)
 	}
 	return mft.Ret
+}
+
+func (c *Checker) checkVariantCall(ex *ast.Call, vname string, ename string) Type {
+	et := c.enums[ename]
+	fields := et.FieldTypes[vname]
+	if len(fields) != len(ex.Args) {
+		c.errorAt(CodeArityMismatch, "variant '"+vname+"' expects "+fmt.Sprint(len(fields))+" value(s), got "+fmt.Sprint(len(ex.Args)), ex.LParen)
+	}
+	for i, a := range ex.Args {
+		var want *Type
+		if i < len(fields) {
+			w := fields[i]
+			want = &w
+		}
+		c.checkExpr(a, want)
+	}
+	return et
+}
+
+func (c *Checker) checkMatch(ex *ast.MatchExpr, expected *Type) Type {
+	st := c.checkExpr(ex.Scrutinee, nil)
+	et, ok := st.(*EnumType)
+	if !ok {
+		c.errorAt(CodeTypeMismatch, "match expects an enum value, got '"+st.String()+"'", ex.Scrutinee.Position())
+		for _, arm := range ex.Arms {
+			c.checkExpr(arm.Body, nil)
+		}
+		return TVoid
+	}
+	covered := map[string]bool{}
+	var result Type
+	var resultSet bool
+	for _, arm := range ex.Arms {
+		if !arm.Pattern.Wildcard {
+			fields, has := et.FieldTypes[arm.Pattern.Variant]
+			if !has {
+				known := map[string]bool{}
+				for _, v := range et.Variants {
+					known[v] = true
+				}
+				c.errorAt(CodeUndefined, "enum '"+et.Name+"' has no variant '"+arm.Pattern.Variant+"'"+c.suggest(arm.Pattern.Variant, known), arm.Pattern.Pos)
+			} else if covered[arm.Pattern.Variant] {
+				c.errorAt(CodeDuplicate, "duplicate match arm for variant '"+arm.Pattern.Variant+"'", arm.Pattern.Pos)
+			} else {
+				covered[arm.Pattern.Variant] = true
+				if len(arm.Pattern.Bindings) != len(fields) {
+					c.errorAt(CodeArityMismatch, "variant '"+arm.Pattern.Variant+"' has "+fmt.Sprint(len(fields))+" field(s), pattern binds "+fmt.Sprint(len(arm.Pattern.Bindings)), arm.Pattern.Pos)
+				}
+			}
+		}
+		seen := map[string]bool{}
+		for _, b := range arm.Pattern.Bindings {
+			if seen[b] {
+				c.errorAt(CodeDuplicate, "duplicate binding '"+b+"' in match pattern", arm.Pattern.Pos)
+			}
+			seen[b] = true
+		}
+		c.scopes = newScope(c.scopes)
+		if !arm.Pattern.Wildcard {
+			if fields, has := et.FieldTypes[arm.Pattern.Variant]; has {
+				for i, b := range arm.Pattern.Bindings {
+					var bt Type = TVoid
+					if i < len(fields) {
+						bt = fields[i]
+					}
+					c.scopes.declare(b, bt)
+				}
+			}
+		}
+		armT := c.checkExpr(arm.Body, nil)
+		c.scopes = c.scopes.parent
+		if !resultSet {
+			result, resultSet = armT, true
+		} else if !typesCompatible(result, armT, true) {
+			c.errorAt(CodeTypeMismatch, "match arms differ: '"+result.String()+"' vs '"+armT.String()+"'", arm.Body.Position())
+		}
+	}
+	if !ex.HasCatchAll {
+		var missing []string
+		for _, v := range et.Variants {
+			if !covered[v] {
+				missing = append(missing, "'"+v+"'")
+			}
+		}
+		if len(missing) > 0 {
+			c.errorAt(CodeNonExhaustive, "match on '"+et.Name+"' is not exhaustive: missing "+strings.Join(missing, ", ")+" (add the arm or a '_' catch-all)", ex.MatchPos)
+		}
+	}
+	if !resultSet {
+		result = TVoid
+	}
+	c.matchExpected(expected, result, ex.MatchPos)
+	return result
+}
+
+func (c *Checker) checkTry(ex *ast.Try) Type {
+	t := c.checkExpr(ex.X, nil)
+	et, ok := t.(*EnumType)
+	if !ok || et.Name != "Result" {
+		c.errorAt(CodeTypeMismatch, "'?' expects a Result value, got '"+t.String()+"'", ex.Pos)
+		return TAny
+	}
+	if !c.inFn {
+		c.errorAt(CodeTypeMismatch, "'?' outside of a function has nowhere to propagate the error", ex.Pos)
+		return TAny
+	}
+	if fr, ok := c.fnRet.(*EnumType); !ok || fr.Name != "Result" {
+		want := "unknown"
+		if c.fnRet != nil {
+			want = c.fnRet.String()
+		}
+		c.errorAt(CodeTypeMismatch, "'?' requires the enclosing function to return Result, got '"+want+"'", ex.Pos)
+	}
+	return TAny
 }
 
 func (c *Checker) checkPlainCall(ex *ast.Call) Type {

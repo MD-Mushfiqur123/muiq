@@ -125,7 +125,7 @@ func (vm *VM) blacken(o *Obj) {
 		for _, e := range o.Arr {
 			vm.markValue(e)
 		}
-	case OStruct:
+	case OStruct, OEnum:
 		for _, f := range o.Fields {
 			vm.markValue(f)
 		}

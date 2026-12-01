@@ -112,7 +112,7 @@ func (p *Parser) synchronize() {
 		case lexer.SEMICOLON:
 			p.advance()
 			return
-		case lexer.RBRACE, lexer.FN, lexer.STRUCT, lexer.LET, lexer.RETURN, lexer.IF, lexer.WHILE, lexer.FOR, lexer.IMPORT:
+		case lexer.RBRACE, lexer.FN, lexer.STRUCT, lexer.ENUM, lexer.LET, lexer.RETURN, lexer.IF, lexer.WHILE, lexer.FOR, lexer.IMPORT:
 			return
 		}
 		p.advance()
@@ -168,6 +168,8 @@ func (p *Parser) parseDeclaration() ast.Stmt {
 		return p.parseFnDecl()
 	case lexer.STRUCT:
 		return p.parseStructDecl()
+	case lexer.ENUM:
+		return p.parseEnumDecl()
 	case lexer.IMPORT:
 		return p.parseImport()
 	default:
@@ -180,6 +182,39 @@ func (p *Parser) parseImport() ast.Stmt {
 	pathTok := p.expect(lexer.STRING, "module path string after 'import'")
 	p.match(lexer.SEMICOLON)
 	return &ast.ImportStmt{Path: pathTok.Lexeme, PathPos: ast.Pos{Line: pathTok.Line, Col: pathTok.Col}}
+}
+
+func (p *Parser) parseEnumDecl() ast.Stmt {
+	p.advance()
+	name := p.expect(lexer.IDENT, "enum name")
+	p.expect(lexer.LBRACE, "'{' after enum name")
+	decl := &ast.EnumDecl{
+		Name:    name.Lexeme,
+		NamePos: ast.Pos{Line: name.Line, Col: name.Col},
+	}
+	for p.cur().Kind != lexer.RBRACE && p.cur().Kind != lexer.EOF {
+		p.skipSemis()
+		if p.cur().Kind == lexer.RBRACE || p.cur().Kind == lexer.EOF {
+			break
+		}
+		n := p.expect(lexer.IDENT, "variant name")
+		v := ast.EnumVariant{Name: n.Lexeme, Pos: ast.Pos{Line: n.Line, Col: n.Col}}
+		if p.match(lexer.LPAREN) {
+			for p.cur().Kind != lexer.RPAREN && p.cur().Kind != lexer.EOF {
+				v.Types = append(v.Types, p.parseType())
+				if !p.match(lexer.COMMA) {
+					break
+				}
+			}
+			p.expect(lexer.RPAREN, "')' after variant payload types")
+		}
+		decl.Variants = append(decl.Variants, v)
+		p.skipSemis()
+		p.match(lexer.COMMA)
+		p.skipSemis()
+	}
+	p.expect(lexer.RBRACE, "'}' to close enum")
+	return decl
 }
 
 func (p *Parser) parseLet() ast.Stmt {
@@ -535,6 +570,9 @@ func (p *Parser) parsePostfix(e ast.Expr) ast.Expr {
 					e = lit
 				}
 			}
+		case lexer.QUESTION:
+			q := p.advance()
+			e = &ast.Try{X: e, Pos: ast.Pos{Line: q.Line, Col: q.Col}}
 		default:
 			return e
 		}
@@ -602,6 +640,8 @@ func (p *Parser) parsePrimary() ast.Expr {
 		return p.parseIfExpr()
 	case lexer.FN:
 		return p.parseFnExpr()
+	case lexer.MATCH:
+		return p.parseMatchExpr()
 	}
 	p.error(fmt.Sprintf("expected expression, got '%s'", t.LexemeOr(t.Kind.String())))
 	p.advance()
@@ -652,6 +692,51 @@ func (p *Parser) parseStructLit(nameTok lexer.Token) ast.Expr {
 	}
 	p.expect(lexer.RBRACE, "'}' to close struct literal")
 	return lit
+}
+
+func (p *Parser) parseMatchExpr() ast.Expr {
+	m := p.advance()
+	p.noStructLit++
+	scrutinee := p.parseExpr()
+	p.noStructLit--
+	e := &ast.MatchExpr{Scrutinee: scrutinee, MatchPos: ast.Pos{Line: m.Line, Col: m.Col}}
+	p.expect(lexer.LBRACE, "'{' after match scrutinee")
+	for p.cur().Kind != lexer.RBRACE && p.cur().Kind != lexer.EOF {
+		p.skipSemis()
+		if p.cur().Kind == lexer.RBRACE || p.cur().Kind == lexer.EOF {
+			break
+		}
+		arm := ast.MatchArm{}
+		if n := p.cur(); n.Kind == lexer.IDENT && n.Lexeme == "_" {
+			p.advance()
+			arm.Pattern = ast.MatchPat{Wildcard: true, Variant: "_", Pos: ast.Pos{Line: n.Line, Col: n.Col}}
+			e.HasCatchAll = true
+		} else {
+			n := p.expect(lexer.IDENT, "pattern name in match arm")
+			arm.Pattern = ast.MatchPat{Variant: n.Lexeme, Pos: ast.Pos{Line: n.Line, Col: n.Col}}
+			if p.match(lexer.LPAREN) {
+				for p.cur().Kind != lexer.RPAREN && p.cur().Kind != lexer.EOF {
+					b := p.expect(lexer.IDENT, "binding name in match pattern")
+					arm.Pattern.Bindings = append(arm.Pattern.Bindings, b.Lexeme)
+					if !p.match(lexer.COMMA) {
+						break
+					}
+				}
+				p.expect(lexer.RPAREN, "')' after pattern bindings")
+			}
+		}
+		p.expect(lexer.FATARROW, "'=>' after match pattern")
+		p.noStructLit++
+		arm.Body = p.parseExpr()
+		p.noStructLit--
+		e.Arms = append(e.Arms, arm)
+		if !p.match(lexer.COMMA) {
+			p.skipSemis()
+			continue
+		}
+	}
+	p.expect(lexer.RBRACE, "'}' to close match")
+	return e
 }
 
 func (p *Parser) parseIfExpr() ast.Expr {
