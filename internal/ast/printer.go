@@ -90,7 +90,11 @@ func (p *Printer) stmt(s Stmt) {
 		}
 		p.b.WriteString(")\n")
 	case *FnDecl:
-		p.b.WriteString("(fn " + st.Name + "(")
+		p.b.WriteString("(fn ")
+		if st.Receiver != nil {
+			p.b.WriteString("(" + st.Receiver.Name + " " + st.Receiver.Type.String() + ") ")
+		}
+		p.b.WriteString(st.Name + "(")
 		p.writeParams(st.Params)
 		p.b.WriteString(")")
 		if st.Ret != nil {

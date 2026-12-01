@@ -1,0 +1,4 @@
+fn (x int) twice() -> int { return x * 2 }
+
+---
+MQ3003: method receiver must be a struct type, got 'int' (1:5)

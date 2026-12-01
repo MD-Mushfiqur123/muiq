@@ -91,6 +91,7 @@ const (
 	CodeCondition     = 3005
 	CodeReturnOutside = 3006
 	CodeNotCallable   = 3007
+	CodeBadPlacement  = 3008
 )
 
 type scope struct {
@@ -133,10 +134,17 @@ func (s *scope) lookup(name string) (Type, bool) {
 	return nil, false
 }
 
+type methodKey struct {
+	recv string
+	name string
+}
+
 type Checker struct {
 	structs       map[string]*StructType
 	fns           map[string]*FuncType
 	fnDecls       map[string]*ast.FnDecl
+	methods       map[string]map[string]*FuncType
+	methodDecls   map[methodKey]*ast.FnDecl
 	scopes        *scope
 	topVars       map[string]Type
 	checkedBodies map[string]bool
@@ -150,6 +158,8 @@ func New() *Checker {
 		structs:       map[string]*StructType{},
 		fns:           map[string]*FuncType{},
 		fnDecls:       map[string]*ast.FnDecl{},
+		methods:       map[string]map[string]*FuncType{},
+		methodDecls:   map[methodKey]*ast.FnDecl{},
 		scopes:        newScope(nil),
 		topVars:       map[string]Type{},
 		checkedBodies: map[string]bool{},
@@ -167,6 +177,16 @@ func (c *Checker) Inherit(prev *Checker) {
 	for k, v := range prev.structs {
 		if _, ok := c.structs[k]; !ok {
 			c.structs[k] = v
+		}
+	}
+	for k, v := range prev.methods {
+		if _, ok := c.methods[k]; !ok {
+			c.methods[k] = v
+		}
+	}
+	for k, v := range prev.methodDecls {
+		if _, ok := c.methodDecls[k]; !ok {
+			c.methodDecls[k] = v
 		}
 	}
 	for k, v := range prev.topVars {
@@ -253,8 +273,16 @@ func (c *Checker) Check(prog *ast.Program) {
 		switch st := d.(type) {
 		case *ast.StructDecl:
 			c.registerStruct(st)
+		}
+	}
+	for _, d := range prog.Decls {
+		switch st := d.(type) {
 		case *ast.FnDecl:
-			c.registerFn(st)
+			if st.Receiver != nil {
+				c.registerMethod(st)
+			} else {
+				c.registerFn(st)
+			}
 		}
 	}
 	for _, d := range prog.Decls {
@@ -263,6 +291,19 @@ func (c *Checker) Check(prog *ast.Program) {
 			continue
 		}
 		c.checkStmt(d)
+	}
+	for mk, st := range c.methodDecls {
+		ft := c.methods[mk.recv][mk.name]
+		c.fnRet = ft.Ret
+		c.inFn = true
+		c.scopes = newScope(nil)
+		c.scopes.declare(st.Receiver.Name, ft.Params[0])
+		for i, p := range st.Params {
+			c.scopes.declare(p.Name, ft.Params[i+1])
+		}
+		c.checkBlockBody(st.Body)
+		c.scopes = newScope(nil)
+		c.inFn = false
 	}
 	for name, ft := range c.fns {
 		if c.checkedBodies[name] {
@@ -303,6 +344,43 @@ func (c *Checker) registerStruct(st *ast.StructDecl) {
 		s.Names = append(s.Names, f.Name)
 		s.Fields[f.Name] = ft
 	}
+}
+
+func (c *Checker) registerMethod(st *ast.FnDecl) {
+	recv := st.Receiver
+	rt := c.resolveType(recv.Type)
+	stp, ok := rt.(*StructType)
+	if !ok {
+		if rt != TVoid {
+			c.errorAt(CodeTypeMismatch, "method receiver must be a struct type, got '"+rt.String()+"'", recv.Pos)
+		}
+		return
+	}
+	if _, dup := c.methods[stp.Name][st.Name]; dup {
+		c.errorAt(CodeDuplicate, "duplicate method '"+st.Name+"' on struct '"+stp.Name+"'", st.NamePos)
+		return
+	}
+	for other, ms := range c.methods {
+		if other != stp.Name {
+			if _, has := ms[st.Name]; has {
+				c.errorAt(CodeDuplicate, "method '"+st.Name+"' is already defined on struct '"+other+"' (method names must be unique across structs)", st.NamePos)
+				return
+			}
+		}
+	}
+	params := []Type{rt}
+	for _, p := range st.Params {
+		params = append(params, c.resolveType(p.Type))
+	}
+	var ret Type = TVoid
+	if st.Ret != nil {
+		ret = c.resolveType(st.Ret)
+	}
+	if c.methods[stp.Name] == nil {
+		c.methods[stp.Name] = map[string]*FuncType{}
+	}
+	c.methods[stp.Name][st.Name] = &FuncType{Params: params, Ret: ret}
+	c.methodDecls[methodKey{recv: stp.Name, name: st.Name}] = st
 }
 
 func (c *Checker) registerFn(st *ast.FnDecl) {
@@ -447,6 +525,10 @@ func (c *Checker) checkStmt(s ast.Stmt) {
 			c.errorAt(CodeTypeMismatch, "missing return value: expected '"+c.fnRet.String()+"'", st.RetPos)
 		}
 	case *ast.FnDecl:
+		if st.Receiver != nil {
+			c.errorAt(CodeBadPlacement, "methods must be declared at top level", st.NamePos)
+			break
+		}
 		ft := c.currentFnType(st.Name)
 		c.scopes = newScope(c.scopes)
 		c.scopes.declare(st.Name, ft)
@@ -887,6 +969,11 @@ func (c *Checker) checkAssign(ex *ast.Assign) Type {
 }
 
 func (c *Checker) checkCall(ex *ast.Call) Type {
+	if fld, ok := ex.Callee.(*ast.Field); ok {
+		if id, isId := fld.X.(*ast.Ident); !isId || id.Name != "gc" {
+			return c.checkMethodCall(fld, ex)
+		}
+	}
 	if id, ok := ex.Callee.(*ast.Ident); ok && id.Name == "print" {
 		if len(ex.Args) != 1 {
 			c.errorAt(CodeArityMismatch, "print expects 1 argument, got "+fmt.Sprint(len(ex.Args)), ex.LParen)
@@ -954,27 +1041,7 @@ func (c *Checker) checkCall(ex *ast.Call) Type {
 			return TVoid
 		}
 	}
-	ct := c.checkExpr(ex.Callee, nil)
-	ft, ok := ct.(FuncType)
-	if !ok {
-		c.errorAt(CodeNotCallable, "'"+ct.String()+"' is not a function", ex.LParen)
-		for _, a := range ex.Args {
-			c.checkExpr(a, nil)
-		}
-		return TVoid
-	}
-	if len(ft.Params) != len(ex.Args) {
-		c.errorAt(CodeArityMismatch, "function expects "+fmt.Sprint(len(ft.Params))+" argument(s), got "+fmt.Sprint(len(ex.Args)), ex.LParen)
-	}
-	for i, a := range ex.Args {
-		var want *Type
-		if i < len(ft.Params) && ft.Params[i] != nil {
-			w := ft.Params[i]
-			want = &w
-		}
-		c.checkExpr(a, want)
-	}
-	return ft.Ret
+	return c.checkPlainCall(ex)
 }
 
 func (c *Checker) lookupIdent(name string) Type {
@@ -998,6 +1065,55 @@ func (c *Checker) lookupIdent(name string) Type {
 	return nil
 }
 
+func (c *Checker) checkMethodCall(fld *ast.Field, ex *ast.Call) Type {
+	xt := c.checkExpr(fld.X, nil)
+	stp, ok := xt.(*StructType)
+	if !ok {
+		return c.checkPlainCall(ex)
+	}
+	mft, has := c.methods[stp.Name][fld.Name]
+	if !has {
+		return c.checkPlainCall(ex)
+	}
+	nparams := len(mft.Params) - 1
+	if len(ex.Args) != nparams {
+		c.errorAt(CodeArityMismatch, "method '"+fld.Name+"' expects "+fmt.Sprint(nparams)+" argument(s), got "+fmt.Sprint(len(ex.Args)), ex.LParen)
+	}
+	for i, a := range ex.Args {
+		var want *Type
+		if i+1 < len(mft.Params) && mft.Params[i+1] != nil {
+			w := mft.Params[i+1]
+			want = &w
+		}
+		c.checkExpr(a, want)
+	}
+	return mft.Ret
+}
+
+func (c *Checker) checkPlainCall(ex *ast.Call) Type {
+	ct := c.checkExpr(ex.Callee, nil)
+	ft, ok := ct.(FuncType)
+	if !ok {
+		c.errorAt(CodeNotCallable, "'"+ct.String()+"' is not a function", ex.LParen)
+		for _, a := range ex.Args {
+			c.checkExpr(a, nil)
+		}
+		return TVoid
+	}
+	if len(ft.Params) != len(ex.Args) {
+		c.errorAt(CodeArityMismatch, "function expects "+fmt.Sprint(len(ft.Params))+" argument(s), got "+fmt.Sprint(len(ex.Args)), ex.LParen)
+	}
+	for i, a := range ex.Args {
+		var want *Type
+		if i < len(ft.Params) && ft.Params[i] != nil {
+			w := ft.Params[i]
+			want = &w
+		}
+		c.checkExpr(a, want)
+	}
+	return ft.Ret
+}
+
 func (c *Checker) checkField(ex *ast.Field) Type {
 	xt := c.checkExpr(ex.X, nil)
 	if xt == GcType {
@@ -1014,6 +1130,10 @@ func (c *Checker) checkField(ex *ast.Field) Type {
 	}
 	ft, ok := st.Fields[ex.Name]
 	if !ok {
+		if _, isMethod := c.methods[st.Name][ex.Name]; isMethod {
+			c.errorAt(CodeUndefined, "struct '"+st.Name+"' has no field '"+ex.Name+"' but has a method — call it as 'recv."+ex.Name+"(...)'", ex.Pos)
+			return TVoid
+		}
 		fields := map[string]bool{}
 		for k := range st.Fields {
 			fields[k] = true
