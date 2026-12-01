@@ -9,7 +9,7 @@ import (
 func TestParseGenericFnDecl(t *testing.T) {
 	prog := parseEnumSrc(t, `fn swap[A, B](p: Pair[A, B]) -> Pair[B, A] { return p }`)
 	fn := prog.Decls[0].(*ast.FnDecl)
-	if len(fn.TypeParams) != 2 || fn.TypeParams[0] != "A" || fn.TypeParams[1] != "B" {
+	if len(fn.TypeParams) != 2 || fn.TypeParams[0].Name != "A" || fn.TypeParams[1].Name != "B" {
 		t.Fatalf("bad type params: %v", fn.TypeParams)
 	}
 	pt := fn.Params[0].Type
@@ -28,7 +28,7 @@ func TestParseGenericStructDecl(t *testing.T) {
     second: B
 }`)
 	sd := prog.Decls[0].(*ast.StructDecl)
-	if len(sd.TypeParams) != 2 || sd.TypeParams[0] != "A" {
+	if len(sd.TypeParams) != 2 || sd.TypeParams[0].Name != "A" {
 		t.Fatalf("bad type params: %v", sd.TypeParams)
 	}
 	if len(sd.Fields) != 2 || sd.Fields[0].Type.Name != "A" || sd.Fields[1].Type.Name != "B" {

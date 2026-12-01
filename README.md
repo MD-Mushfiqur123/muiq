@@ -9,8 +9,9 @@ Muiq is a statically-typed scripting language with a hand-written lexer, a
 Pratt parser, a type checker, a bytecode compiler, a stack-based VM, and its
 own mark-and-sweep garbage collector — written from scratch in Go. It ships
 struct methods, modules, enums with `match` + exhaustiveness checking, a
-`Result`/`?` error model, generics, maps, closures, and a REPL; the
-[roadmap](ROADMAP.md) adds traits, a stdlib, and concurrency.
+`Result`/`?` error model, generics, traits with dynamic dispatch, maps,
+closures, and a REPL; the [roadmap](ROADMAP.md) adds a stdlib, concurrency,
+and self-hosting.
 
 ```muiq
 struct Point {
@@ -44,6 +45,29 @@ fn main() {
 Modules: `import "math";` loads `math.muiq` from the same directory;
 uppercase names are exported and used as `math.AreaOf(2.0)`, `math.Pi`,
 `math.Circle{r: 1.0}`.
+
+Traits give you polymorphism without inheritance:
+
+```muiq
+trait Area { fn area(self) -> float }
+
+struct Circle { r: float }
+struct Square { side: float }
+
+impl Area for Circle { fn area(self) -> float { return 3.14159 * self.r * self.r } }
+impl Area for Square { fn area(self) -> float { return self.side * self.side } }
+
+fn total[T: Area](xs: [T]) -> float {
+    let sum = 0.0
+    for x in xs { sum = sum + x.area() }
+    return sum
+}
+
+fn main() {
+    let shapes: [Area] = [Circle{r: 1.0}, Square{side: 2.0}]
+    print(total(shapes));  // 7.14159
+}
+```
 
 ## Install
 

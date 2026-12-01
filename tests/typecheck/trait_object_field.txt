@@ -1,0 +1,9 @@
+trait Area { fn area(self) -> float }
+struct Circle { r: float }
+impl Area for Circle { fn area(self) -> float { return self.r } }
+fn main() {
+    let d: Area = Circle{r: 1.0}
+    print(d.r)
+}
+---
+MQ3003: trait objects have no fields — call a trait method instead (6:13)

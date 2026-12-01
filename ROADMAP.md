@@ -77,15 +77,33 @@ traits, stdlib, concurrency, formatter/LSP, package ecosystem.
 - Next (M5): generic enums so `Result[T, E]` becomes a library type;
   methods on generic structs.
 
-### M5 — Traits and dynamic dispatch
+### M5 — Traits and dynamic dispatch (shipped)
 
-- `trait Drawable { fn draw(self) -> str }` — method sets + default
+- ✅ `trait Area { fn area(self) -> float }` — method sets + default
+  implementations; trait and impl methods get an auto-inserted `self`
+  receiver that callers omit.
+- ✅ Impl conformance checked at compile time: missing methods,
+  signature/arity mismatches, duplicate impls (MQ3002) all rejected.
+- ✅ Dynamic dispatch via trait objects (`let d: Area = c`,
+  `let xs: [Area] = [c, s]`) — runtime `DYN_METHOD` opcode resolves by
+  the receiver's concrete struct type, so polymorphic containers mix
   implementations.
-- Static dispatch via generics; dynamic dispatch via trait objects
-  (VM-level vtable on the closure object).
-- This unlocks polymorphic containers and plugin-style APIs.
+- ✅ Static dispatch via generic trait bounds (`fn render[T: Area](d: T)`);
+  call-site conformance is verified against the bound, unbounded
+  type-param method calls get a "add a trait bound" hint.
+- ✅ Cross-module traits: modules can export traits/structs/impls and
+  dispatch resolves across module boundaries (module-qualified method
+  globals, e.g. `shapes.Circle.area`).
+- Notes: vtable-free design — trait objects carry their concrete struct
+  identity, and dispatch resolves through module-qualified method
+  globals instead of per-closure vtables. Generic enums
+  (`Result[T, E]`) moved to M6; traits landed first because method
+  sets unblock both stdlib design and the iterator protocol.
 
 ### M6 — Standard library
+
+- Generic enums so `Result[T, E]` becomes a library type; methods on
+  generic structs.
 
 - `str`, `math`, `collections` (slice ops, sorting, iterators), `json`,
   `io` (sandboxed file read/write for the CLI target).

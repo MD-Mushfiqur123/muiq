@@ -1,0 +1,6 @@
+trait Area { fn area(self) -> float }
+struct Circle { r: float }
+impl Area for Circle { fn area(self) -> int { return 1 } }
+fn main() { }
+---
+MQ3003: method 'area' on 'Circle' does not match trait 'Area': return expected 'float', got 'int' (3:15)

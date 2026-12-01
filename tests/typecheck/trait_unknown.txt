@@ -1,0 +1,5 @@
+struct Circle { r: float }
+impl Area for Circle { }
+fn main() { }
+---
+MQ3001: unknown trait 'Area' (2:6)

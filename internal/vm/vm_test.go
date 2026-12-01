@@ -30,6 +30,8 @@ func runPipeline(t *testing.T, src string) (string, error) {
 		t.Fatalf("checker errors: %+v", ch.Errors())
 	}
 	cp := compiler.New()
+	cp.SetDynCalls(ch.DynCalls())
+	cp.SetMethodCalls(ch.MethodCalls())
 	fn, cerrs := cp.Compile(prog)
 	if len(cerrs) != 0 {
 		t.Fatalf("compile errors: %+v", cerrs)
