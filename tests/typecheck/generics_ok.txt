@@ -1,0 +1,13 @@
+fn max[T](a: T, b: T) -> T {
+    if a > b {
+        return a
+    }
+    return b
+}
+struct Pair[A, B] { first: A, second: B }
+fn main() {
+    print(max(3, 7))
+    let p = Pair{first: 1, second: "one"}
+    print(p.second)
+}
+---

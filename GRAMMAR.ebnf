@@ -35,17 +35,21 @@ declaration =
 
 import_stmt = "import" , string , [ ";" ] ;   (* top level only *)
 
-fn_decl    = "fn" , [ receiver ] , identifier , "(" , [ param , { "," , param } ] , ")"
+fn_decl    = "fn" , [ receiver ] , identifier , [ type_params ] , "(" , [ param , { "," , param } ] , ")"
              , [ "->" , type ] , block ;
 receiver   = "(" , identifier , type , ")" ;   (* method receiver, e.g. (p Point) *)
+type_params = "[" , identifier , { "," , identifier } , "]" ;
 param      = identifier , ":" , type ;
-struct_decl= "struct" , identifier , "{" , [ field , { "," , field } ] , "}" ;
+struct_decl= "struct" , identifier , [ type_params ] , "{" , [ field , { "," , field } ] , "}" ;
 field      = identifier , ":" , type ;
 enum_decl  = "enum" , identifier , "{" , [ variant , { [ "," ] , variant } ] , "}" ;
 variant    = identifier , [ "(" , [ type , { "," , type } ] , ")" ] ;
 
 type       = "int" | "float" | "bool" | "str" | "void" | "nil"
-           | identifier                 (* named struct type *)
+           | identifier , [ "[" , type , { "," , type } , "]" ]
+                                        (* named struct type, optionally
+                                           qualified (mod.Type) and/or
+                                           instantiated (Pair[int, str]) *)
            | type , "[" , "]"           (* array type *)
            | "map" , "[" , key_type , "]" , type   (* map type *)
            | "fn" , "(" , [ type , { "," , type } ] , ")"
@@ -131,3 +135,6 @@ fn_expr     = "fn" , "(" , [ param , { "," , param } ] , ")"
       §8.2). `=>` is a single token (fat arrow). *)
 (* 6. A zero-payload variant may appear bare in expression position; a
       payload variant must be constructed by call. *)
+(* 7. Generic declarations carry type_params (SPEC.md §8.3). In type
+      positions, a dotted name `mod.Type` resolves through imports and a
+      bracketed argument list `Type[T, U]` instantiates a generic struct. *)

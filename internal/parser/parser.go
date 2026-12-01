@@ -343,6 +343,7 @@ func (p *Parser) parseFnDecl() ast.Stmt {
 		recv = &ast.Param{Name: n.Lexeme, Type: rt, Pos: ast.Pos{Line: n.Line, Col: n.Col}}
 	}
 	name := p.expect(lexer.IDENT, "function name")
+	typeParams := p.parseTypeParams()
 	params := p.parseParams()
 	var ret *ast.TypeAnn
 	if p.match(lexer.ARROW) {
@@ -350,12 +351,13 @@ func (p *Parser) parseFnDecl() ast.Stmt {
 	}
 	body := p.parseBlock()
 	return &ast.FnDecl{
-		Name:     name.Lexeme,
-		NamePos:  ast.Pos{Line: name.Line, Col: name.Col},
-		Receiver: recv,
-		Params:   params,
-		Ret:      ret,
-		Body:     body,
+		Name:       name.Lexeme,
+		NamePos:    ast.Pos{Line: name.Line, Col: name.Col},
+		TypeParams: typeParams,
+		Receiver:   recv,
+		Params:     params,
+		Ret:        ret,
+		Body:       body,
 	}
 }
 
@@ -382,10 +384,12 @@ func (p *Parser) parseParams() []ast.Param {
 func (p *Parser) parseStructDecl() ast.Stmt {
 	p.advance()
 	name := p.expect(lexer.IDENT, "struct name")
+	typeParams := p.parseTypeParams()
 	p.expect(lexer.LBRACE, "'{' after struct name")
 	decl := &ast.StructDecl{
-		Name:    name.Lexeme,
-		NamePos: ast.Pos{Line: name.Line, Col: name.Col},
+		Name:       name.Lexeme,
+		NamePos:    ast.Pos{Line: name.Line, Col: name.Col},
+		TypeParams: typeParams,
 	}
 	for p.cur().Kind != lexer.RBRACE && p.cur().Kind != lexer.EOF {
 		n := p.expect(lexer.IDENT, "field name")
@@ -396,6 +400,7 @@ func (p *Parser) parseStructDecl() ast.Stmt {
 			Type: ty,
 			Pos:  ast.Pos{Line: n.Line, Col: n.Col},
 		})
+		p.skipSemis()
 		if !p.match(lexer.COMMA) {
 			break
 		}
@@ -403,6 +408,24 @@ func (p *Parser) parseStructDecl() ast.Stmt {
 	}
 	p.expect(lexer.RBRACE, "'}' to close struct")
 	return decl
+}
+
+// parseTypeParams parses '[T, U]' after a fn/struct name, if present.
+func (p *Parser) parseTypeParams() []string {
+	if p.cur().Kind != lexer.LBRACKET || p.peek().Kind != lexer.IDENT {
+		return nil
+	}
+	p.advance()
+	var names []string
+	for p.cur().Kind != lexer.RBRACKET && p.cur().Kind != lexer.EOF {
+		n := p.expect(lexer.IDENT, "type parameter name")
+		names = append(names, n.Lexeme)
+		if !p.match(lexer.COMMA) {
+			break
+		}
+	}
+	p.expect(lexer.RBRACKET, "']' to close type parameters")
+	return names
 }
 
 func (p *Parser) parseType() *ast.TypeAnn {
@@ -419,7 +442,23 @@ func (p *Parser) parseType() *ast.TypeAnn {
 			elem := p.parseType()
 			ty = &ast.TypeAnn{Kind: ast.TypeMap, Key: key, Elem: elem, Pos: pos}
 		} else {
-			ty = &ast.TypeAnn{Kind: ast.TypeSimple, Name: t.Lexeme, Pos: pos}
+			name := t.Lexeme
+			if p.cur().Kind == lexer.DOT && p.peek().Kind == lexer.IDENT {
+				p.advance()
+				q := p.expect(lexer.IDENT, "type name after '.'")
+				name = name + "." + q.Lexeme
+			}
+			ty = &ast.TypeAnn{Kind: ast.TypeSimple, Name: name, Pos: pos}
+			if p.cur().Kind == lexer.LBRACKET && p.peek().Kind != lexer.RBRACKET {
+				p.advance()
+				for p.cur().Kind != lexer.RBRACKET && p.cur().Kind != lexer.EOF {
+					ty.TypeArgs = append(ty.TypeArgs, p.parseType())
+					if !p.match(lexer.COMMA) {
+						break
+					}
+				}
+				p.expect(lexer.RBRACKET, "']' to close type arguments")
+			}
 		}
 		for p.cur().Kind == lexer.LBRACKET {
 			p.advance()

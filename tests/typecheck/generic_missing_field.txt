@@ -1,0 +1,6 @@
+struct Pair[A, B] { first: A, second: B }
+fn main() {
+    let q = Pair{first: 1}
+}
+---
+MQ3001: missing field 'second' in struct literal 'Pair' (3:13)

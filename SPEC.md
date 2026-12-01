@@ -38,7 +38,8 @@ specification, the compiler, and the VM.
 
 Muiq is **statically typed** and **nominal** (structural typing is a v2
 consideration). Types are inferred where unambiguous; annotations are required
-only on function signatures and struct declarations.
+only on function signatures and struct declarations. Functions, structs, and
+methods can be **generic** over type parameters (see §8.3).
 
 ### 3.1 Built-in types
 
@@ -76,9 +77,10 @@ only on function signatures and struct declarations.
 
 ### 3.3 v1 type features NOT included
 
-No generics, no interfaces, no type aliases. Enums (tagged unions) and the
-`Result`/`?` error model ARE included (see §8.2); with erased `any` payloads
-until generics arrive in M4, when `Result[T, E]` becomes a library type.
+No interfaces, no type aliases. Enums (tagged unions), the `Result`/`?` error
+model (§8.2), and generics (§8.3) ARE included. `Result` payloads stay erased
+`any` until generic enums arrive (planned with M5); `map[K]V` is natively
+generic.
 
 ---
 
@@ -155,8 +157,8 @@ fn main() {
 | `return`    | `return expr;` (bare `return;` only in `-> void` fns) |
 | `print`     | `print(expr);` — a statement-like builtin       |
 | block       | `{ stmt... }` introduces a new scope            |
-| `fn` decl   | `fn name(params) -> T { }` (top level or nested)|
-| `struct` decl | `struct Name { field: Type, ... }`            |
+| `fn` decl   | `fn name[T, U](params) -> T { }` (type params optional; top level or nested)|
+| `struct` decl | `struct Name[A, B] { field: T, ... }` (type params optional) |
 | `enum` decl | `enum Name { Variant(T, ...), ... , Bare }`     |
 | `import`    | `import "math";` — top level only, see §8.1     |
 
@@ -224,10 +226,10 @@ postfix operator (`expr?`) propagates `Err` values; see §8.2.
   Imports are cached, so a diamond dependency initializes once.
 - Circular imports are a compile-time error (MQ6002); a missing module
   file is MQ6001; a duplicate import is MQ6003.
-- v1 restrictions (planned removals in M4/M5): methods on structs
-  imported from another module cannot be called directly — export a
-  constructor/function instead; qualified names cannot appear in type
-  annotations.
+- M2-era restrictions were lifted in M4: methods on structs imported
+  from another module can be called directly (`p.sum()`), and qualified
+  names are allowed in type annotations (`let p: shapes.Point = ...`).
+  See §8.3 for generics, which both features built on.
 
 ### 8.2 Enums, match, and Result (M3)
 
@@ -284,6 +286,46 @@ let a = match s {
 - Runtime errors (div by zero, index out of bounds, ...) keep exit code
   70 with stack traces; `Result` is for recoverable, expected failures.
 
+### 8.3 Generics (M4)
+
+Functions and structs can be **generic** over type parameters:
+
+```
+fn max[T](a: T, b: T) -> T {
+    return a > b ? a : b
+}
+
+struct Pair[A, B] {
+    first: A,
+    second: B
+}
+```
+
+- **Inference at call sites.** For a call to a generic function, each
+  type parameter is unified against the argument types:
+  `max(3, 7)` infers `T = int`; `max(1.5, 2.5)` infers `T = float`.
+  A parameter bound to two conflicting types is a compile-time error
+  (MQ3003: `conflicting types for type parameter 'T': 'int' and 'str'`).
+  The return type is substituted with the inferred bindings.
+- **Explicit instantiation.** Type arguments can be given in any type
+  position: `let p: Pair[int, str] = Pair{first: 1, second: "x"}`;
+  parameters and return types may use them too (`fn swap[A, B](p: Pair[A, B]) -> Pair[B, A]`).
+- **Generic struct literals** infer their type arguments from field
+  values (`Pair{first: 1, second: "x"}` is `Pair[int, str]`); when an
+  expected type is known it drives the inference instead. Fields are
+  checked against the instantiated type, so `Pair{first: 1, second: 2}`
+  with expected `Pair[int, str]` is an error.
+- **Unbound type parameters fall back to `any`** — a struct literal that
+  cannot determine a parameter uses `any` for the corresponding fields.
+- **The runtime is type-erased.** A generic function is compiled once;
+  the checker proves every instantiation type-safe via unification. The
+  flat 48-byte `Value` model means instantiations share one body with no
+  runtime cost — generics are a static-safety feature only.
+- `map[K, V]` is natively generic. `Result` stays a builtin enum with
+  erased `any` payloads until M5 adds generic enums.
+- Methods on generic structs are not supported yet (declare a free
+  function instead, e.g. `fn swap[A, B](p: Pair[A, B]) -> Pair[B, A]`).
+
 ---
 
 ## 9. Error model
@@ -334,7 +376,7 @@ status 70.
 | for-in over ranges/arrays  | ✅ |    |
 | mark-sweep GC              | ✅ |    |
 | REPL, CLI, disassembler    | ✅ |    |
-| generics                   | ❌ | ✅ |
+| generics (fns + structs)  | ✅ |    |
 | concurrency                | ❌ | ✅ |
 | Unicode identifiers        | ❌ | ✅ |
 | maps `map[K]V`             | ✅ |    |
