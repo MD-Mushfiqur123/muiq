@@ -3,13 +3,13 @@ package compiler
 import (
 	"path/filepath"
 
-	"github.com/mycreation-art/muiq/internal/ast"
+	"github.com/MD-Mushfiqur123/muiq/internal/ast"
 	"strings"
 	"testing"
 
-	"github.com/mycreation-art/muiq/internal/lexer"
-	"github.com/mycreation-art/muiq/internal/parser"
-	"github.com/mycreation-art/muiq/internal/testutil"
+	"github.com/MD-Mushfiqur123/muiq/internal/lexer"
+	"github.com/MD-Mushfiqur123/muiq/internal/parser"
+	"github.com/MD-Mushfiqur123/muiq/internal/testutil"
 )
 
 func compileOK(t *testing.T, src string) *CompiledFunction {

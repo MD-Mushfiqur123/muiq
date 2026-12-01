@@ -3,8 +3,8 @@ package compiler
 import (
 	"strings"
 
-	"github.com/mycreation-art/muiq/internal/ast"
-	"github.com/mycreation-art/muiq/internal/lexer"
+	"github.com/MD-Mushfiqur123/muiq/internal/ast"
+	"github.com/MD-Mushfiqur123/muiq/internal/lexer"
 )
 
 const CodeMissingDecl = 4001

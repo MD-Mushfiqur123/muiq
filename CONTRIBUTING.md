@@ -6,7 +6,7 @@ the implementation should stay readable end-to-end.
 ## Getting started
 
 ```sh
-git clone https://github.com/mycreation-art/muiq
+git clone https://github.com/MD-Mushfiqur123/muiq
 cd muiq
 make build test lint
 ```

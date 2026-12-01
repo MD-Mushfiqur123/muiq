@@ -3,7 +3,7 @@ package parser
 import (
 	"testing"
 
-	"github.com/mycreation-art/muiq/internal/ast"
+	"github.com/MD-Mushfiqur123/muiq/internal/ast"
 )
 
 func TestParseGenericFnDecl(t *testing.T) {
