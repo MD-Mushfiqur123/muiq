@@ -1,0 +1,10 @@
+fn main() {
+    let add = fn(a: int, b: int) -> int { return a + b }
+    let s = 0
+    let i = 0
+    while i < 3000000 {
+        s = add(s, 1)
+        i = i + 1
+    }
+    print(s)
+}

@@ -52,6 +52,12 @@ const (
 	OP_NEW_ARRAY
 	OP_GET_INDEX
 	OP_SET_INDEX
+	OP_NEW_MAP
+
+	OP_FIRST
+	OP_LAST
+	OP_REST
+	OP_PUSH
 
 	OP_PRINT
 	OP_LEN
@@ -99,6 +105,11 @@ var opNames = map[Op]string{
 	OP_NEW_ARRAY:     "NEW_ARRAY",
 	OP_GET_INDEX:     "GET_INDEX",
 	OP_SET_INDEX:     "SET_INDEX",
+	OP_NEW_MAP:       "NEW_MAP",
+	OP_FIRST:         "FIRST",
+	OP_LAST:          "LAST",
+	OP_REST:          "REST",
+	OP_PUSH:          "PUSH",
 	OP_PRINT:         "PRINT",
 	OP_LEN:           "LEN",
 	OP_GC_COLLECT:    "GC_COLLECT",
@@ -114,7 +125,7 @@ func (o Op) String() string {
 func (o Op) OperandBytes() int {
 	switch o {
 	case OP_PUSH_CONST, OP_JUMP, OP_JUMP_IF_FALSE, OP_JUMP_IF_TRUE,
-		OP_LOAD_GLOBAL, OP_STORE_GLOBAL, OP_MAKE_CLOSURE, OP_NEW_ARRAY:
+		OP_LOAD_GLOBAL, OP_STORE_GLOBAL, OP_MAKE_CLOSURE, OP_NEW_ARRAY, OP_NEW_MAP:
 		return 2
 	case OP_NEW_STRUCT:
 		return 3

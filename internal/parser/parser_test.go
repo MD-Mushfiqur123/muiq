@@ -187,3 +187,19 @@ func TestParserPeek(t *testing.T) {
 		t.Errorf("peek: %v", got.Kind)
 	}
 }
+
+func TestArrayParamTypes(t *testing.T) {
+	src := "fn sum(xs: int[]) -> int { return xs[0] }\nfn f(m: map[str]int) -> int { return 0 }\nfn main() { print(sum([1, 2])) }"
+	p := New(lexer.New(src).Tokenize())
+	prog := p.Parse()
+	if len(p.Errors()) != 0 {
+		t.Fatalf("unexpected errors: %v", p.Errors())
+	}
+	if len(prog.Decls) != 3 {
+		t.Fatalf("expected 3 decls, got %d", len(prog.Decls))
+	}
+	out := ast.Print(prog)
+	if !strings.Contains(out, "int[]") {
+		t.Errorf("printer output missing 'int[]':\n%s", out)
+	}
+}

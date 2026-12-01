@@ -40,8 +40,10 @@ field      = identifier , ":" , type ;
 type       = "int" | "float" | "bool" | "str" | "void" | "nil"
            | identifier                 (* named struct type *)
            | type , "[" , "]"           (* array type *)
+           | "map" , "[" , key_type , "]" , type   (* map type *)
            | "fn" , "(" , [ type , { "," , type } ] , ")"
              , [ "->" , type ] ;       (* function type *)
+key_type   = "int" | "str" | "bool" ;
 
 block      = "{" , { statement } , "}" ;
 
@@ -89,9 +91,15 @@ primary     = number | string | "true" | "false" | "nil"
             | identifier
             | "(" , expression , ")"
             | "[" , [ arglist ] , "]"
+            | map_lit
             | struct_lit
             | if_expr
             | fn_expr ;
+map_lit     = "{" , [ map_pair , { "," , map_pair } ] , "}" ;
+map_pair    = expression , ":" , expression ;
+
+(* Note: a `{` in statement position is a block; in expression position
+   it is a map literal. Struct literals require the `Name{...}` form. *)
 struct_lit  = identifier , "{" , [ struct_field , { "," , struct_field } ] , "}" ;
 struct_field= identifier , ":" , expression ;
 if_expr     = "if" , expression , block , "else" , block ;

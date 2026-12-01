@@ -26,7 +26,23 @@ func (p Prim) String() string { return primNames[p] }
 
 type ArrayType struct{ Elem Type }
 
-func (a ArrayType) String() string { return a.Elem.String() + "[]" }
+func (a ArrayType) String() string { return typeString(a.Elem) + "[]" }
+
+type MapType struct {
+	Key  Type
+	Elem Type
+}
+
+func (m MapType) String() string {
+	return "map[" + typeString(m.Key) + "]" + typeString(m.Elem)
+}
+
+func typeString(t Type) string {
+	if t == nil {
+		return "unknown"
+	}
+	return t.String()
+}
 
 type StructType struct {
 	Name   string
@@ -323,6 +339,13 @@ func (c *Checker) resolveType(t *ast.TypeAnn) Type {
 			ret = c.resolveType(t.Ret)
 		}
 		return FuncType{Params: params, Ret: ret}
+	case ast.TypeMap:
+		kt := c.resolveType(t.Key)
+		if kt != TInt && kt != TStr && kt != TBool {
+			c.errorAt(CodeTypeMismatch, "map key type must be int, str, or bool, got '"+kt.String()+"'", t.Key.Pos)
+			kt = TStr
+		}
+		return MapType{Key: kt, Elem: c.resolveType(t.Elem)}
 	default:
 		switch t.Name {
 		case "int":
@@ -355,7 +378,7 @@ func (c *Checker) knownTypeNames() map[string]bool {
 }
 
 func (c *Checker) knownNames() map[string]bool {
-	m := map[string]bool{"print": true, "len": true, "gc": true}
+	m := map[string]bool{"print": true, "len": true, "gc": true, "first": true, "last": true, "rest": true, "push": true}
 	for k := range c.fns {
 		m[k] = true
 	}
@@ -525,6 +548,10 @@ func typesCompatible(want, got Type, allowWiden bool) bool {
 		ag, ok := got.(ArrayType)
 		return ok && typesCompatible(aw.Elem, ag.Elem, allowWiden)
 	}
+	if mw, ok := want.(MapType); ok {
+		mg, ok := got.(MapType)
+		return ok && typesCompatible(mw.Key, mg.Key, false) && typesCompatible(mw.Elem, mg.Elem, allowWiden)
+	}
 	if fw, ok := funcTypeOf(want); ok {
 		fg, ok := funcTypeOf(got)
 		if !ok || len(fw.Params) != len(fg.Params) {
@@ -577,8 +604,24 @@ func sameType(a, b Type) bool {
 		bg, ok := b.(ArrayType)
 		return ok && sameType(af.Elem, bg.Elem)
 	}
+	if am, ok := a.(MapType); ok {
+		bm, ok := b.(MapType)
+		return ok && sameType(am.Key, bm.Key) && sameType(am.Elem, bm.Elem)
+	}
 	return a == b
 }
+
+func derefMap(expected *Type) (MapType, bool) {
+	if expected == nil {
+		return MapType{}, false
+	}
+	if m, ok := (*expected).(MapType); ok {
+		return m, true
+	}
+	return MapType{}, false
+}
+
+func typePtr(t Type) *Type { return &t }
 
 func (c *Checker) checkExpr(e ast.Expr, expected *Type) Type {
 	switch ex := e.(type) {
@@ -630,14 +673,71 @@ func (c *Checker) checkExpr(e ast.Expr, expected *Type) Type {
 		return c.checkAssign(ex)
 	case *ast.Call:
 		return c.checkCall(ex)
+	case *ast.MapLit:
+		var kt, vt, kt0, vt0 Type
+		var ktSet, vtSet bool
+		var expectedK, expectedV Type
+		if em, ok := derefMap(expected); ok {
+			expectedK, expectedV = em.Key, em.Elem
+		}
+		for i := range ex.Keys {
+			if ex.Keys[i] == nil || ex.Values[i] == nil {
+				continue
+			}
+			kt = c.checkExpr(ex.Keys[i], typePtr(expectedK))
+			vt = c.checkExpr(ex.Values[i], typePtr(expectedV))
+			if kt == nil {
+				kt = TVoid
+			}
+			if vt == nil {
+				vt = TVoid
+			}
+			if ktSet && !sameType(kt0, kt) {
+				c.errorAt(CodeTypeMismatch, "map keys must have one type: '"+kt0.String()+"' vs '"+kt.String()+"'", ex.Keys[i].Position())
+			} else if !ktSet {
+				kt0, ktSet = kt, true
+			}
+			if vtSet && !sameType(vt0, vt) {
+				c.errorAt(CodeTypeMismatch, "map values must have one type: '"+vt0.String()+"' vs '"+vt.String()+"'", ex.Values[i].Position())
+			} else if !vtSet {
+				vt0, vtSet = vt, true
+			}
+		}
+		if ktSet && kt0 != TInt && kt0 != TStr && kt0 != TBool {
+			c.errorAt(CodeTypeMismatch, "map key type must be int, str, or bool, got '"+kt0.String()+"'", ex.Pos)
+			kt0 = TStr
+		}
+		if !ktSet || !vtSet {
+			if em, ok := derefMap(expected); ok {
+				c.matchExpected(expected, em, ex.Pos)
+				return em
+			}
+			c.errorAt(CodeTypeMismatch, "empty map literal needs a type annotation", ex.Pos)
+			return MapType{Key: TStr, Elem: TVoid}
+		}
+		if kt0 == nil {
+			kt0 = TVoid
+		}
+		if vt0 == nil {
+			vt0 = TVoid
+		}
+		mt := MapType{Key: kt0, Elem: vt0}
+		c.matchExpected(expected, mt, ex.Pos)
+		return mt
 	case *ast.Index:
 		xt := c.checkExpr(ex.X, nil)
 		it := c.checkExpr(ex.Index, nil)
-		if it != TInt {
-			c.errorAt(CodeTypeMismatch, "array index must be int, got '"+it.String()+"'", ex.Index.Position())
-		}
 		switch a := xt.(type) {
+		case MapType:
+			if !typesCompatible(a.Key, it, false) {
+				c.errorAt(CodeTypeMismatch, "map key must be '"+a.Key.String()+"', got '"+it.String()+"'", ex.Index.Position())
+			}
+			c.matchExpected(expected, a.Elem, ex.Pos)
+			return a.Elem
 		case ArrayType:
+			if it != TInt {
+				c.errorAt(CodeTypeMismatch, "array index must be int, got '"+it.String()+"'", ex.Index.Position())
+			}
 			c.matchExpected(expected, a.Elem, ex.Pos)
 			return a.Elem
 		default:
@@ -731,10 +831,10 @@ func (c *Checker) binaryResult(ex *ast.Binary, lt, rt Type) Type {
 		}
 		return TBool
 	case "<", "<=", ">", ">=":
-		if !isNumeric(lt) || !isNumeric(rt) {
-			c.errorAt(CodeTypeMismatch, "comparison expects numbers, got '"+lt.String()+"' and '"+rt.String()+"'", ex.OpPos)
+		if (lt == TStr && rt == TStr) || (isNumeric(lt) && isNumeric(rt)) {
 			return TBool
 		}
+		c.errorAt(CodeTypeMismatch, "comparison expects numbers or two strs, got '"+lt.String()+"' and '"+rt.String()+"'", ex.OpPos)
 		return TBool
 	case "+":
 		if lt == TStr && rt == TStr {
@@ -799,15 +899,48 @@ func (c *Checker) checkCall(ex *ast.Call) Type {
 		}
 		t := c.checkExpr(ex.Args[0], nil)
 		switch t.(type) {
-		case ArrayType:
+		case ArrayType, MapType:
 		case Prim:
 			if t != TStr {
-				c.errorAt(CodeTypeMismatch, "len expects an array or str, got '"+t.String()+"'", ex.Args[0].Position())
+				c.errorAt(CodeTypeMismatch, "len expects an array, map, or str, got '"+t.String()+"'", ex.Args[0].Position())
 			}
 		default:
-			c.errorAt(CodeTypeMismatch, "len expects an array or str, got '"+t.String()+"'", ex.Args[0].Position())
+			c.errorAt(CodeTypeMismatch, "len expects an array, map, or str, got '"+t.String()+"'", ex.Args[0].Position())
 		}
 		return TInt
+	}
+	if id, ok := ex.Callee.(*ast.Ident); ok && (id.Name == "first" || id.Name == "last" || id.Name == "rest") {
+		if len(ex.Args) != 1 {
+			c.errorAt(CodeArityMismatch, id.Name+" expects 1 argument, got "+fmt.Sprint(len(ex.Args)), ex.LParen)
+			return TVoid
+		}
+		t := c.checkExpr(ex.Args[0], nil)
+		arr, isArr := t.(ArrayType)
+		if !isArr {
+			c.errorAt(CodeTypeMismatch, id.Name+" expects an array, got '"+t.String()+"'", ex.Args[0].Position())
+			return TVoid
+		}
+		if id.Name == "rest" {
+			return t
+		}
+		return arr.Elem
+	}
+	if id, ok := ex.Callee.(*ast.Ident); ok && id.Name == "push" {
+		if len(ex.Args) != 2 {
+			c.errorAt(CodeArityMismatch, "push expects 2 arguments, got "+fmt.Sprint(len(ex.Args)), ex.LParen)
+			return TVoid
+		}
+		t := c.checkExpr(ex.Args[0], nil)
+		vt := c.checkExpr(ex.Args[1], nil)
+		arr, isArr := t.(ArrayType)
+		if !isArr {
+			c.errorAt(CodeTypeMismatch, "push expects an array, got '"+t.String()+"'", ex.Args[0].Position())
+			return TVoid
+		}
+		if !typesCompatible(arr.Elem, vt, false) {
+			c.errorAt(CodeTypeMismatch, "cannot push '"+vt.String()+"' into '"+t.String()+"'", ex.Args[1].Position())
+		}
+		return t
 	}
 	if id, ok := ex.Callee.(*ast.Ident); ok {
 		if _, isStruct := c.structs[id.Name]; isStruct {

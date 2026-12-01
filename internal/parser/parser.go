@@ -351,7 +351,22 @@ func (p *Parser) parseType() *ast.TypeAnn {
 	switch t.Kind {
 	case lexer.IDENT, lexer.VOID:
 		p.advance()
-		return &ast.TypeAnn{Kind: ast.TypeSimple, Name: t.Lexeme, Pos: pos}
+		var ty *ast.TypeAnn
+		if t.Lexeme == "map" && p.cur().Kind == lexer.LBRACKET {
+			p.advance()
+			key := p.parseType()
+			p.expect(lexer.RBRACKET, "']' in map type")
+			elem := p.parseType()
+			ty = &ast.TypeAnn{Kind: ast.TypeMap, Key: key, Elem: elem, Pos: pos}
+		} else {
+			ty = &ast.TypeAnn{Kind: ast.TypeSimple, Name: t.Lexeme, Pos: pos}
+		}
+		for p.cur().Kind == lexer.LBRACKET {
+			p.advance()
+			p.expect(lexer.RBRACKET, "']' in array type")
+			ty = &ast.TypeAnn{Kind: ast.TypeArray, Elem: ty, Pos: pos}
+		}
+		return ty
 	case lexer.LBRACKET:
 		p.advance()
 		elem := p.parseType()
@@ -548,6 +563,8 @@ func (p *Parser) parsePrimary() ast.Expr {
 		}
 		p.expect(lexer.RBRACKET, "']' after array elements")
 		return arr
+	case lexer.LBRACE:
+		return p.parseMapLit()
 	case lexer.IF:
 		return p.parseIfExpr()
 	case lexer.FN:
@@ -556,6 +573,28 @@ func (p *Parser) parsePrimary() ast.Expr {
 	p.error(fmt.Sprintf("expected expression, got '%s'", t.LexemeOr(t.Kind.String())))
 	p.advance()
 	return &ast.NilLit{LitPos: pos}
+}
+
+func (p *Parser) parseMapLit() ast.Expr {
+	lb := p.expect(lexer.LBRACE, "'{'")
+	m := &ast.MapLit{Pos: ast.Pos{Line: lb.Line, Col: lb.Col}}
+	p.skipSemis()
+	for p.cur().Kind != lexer.RBRACE && p.cur().Kind != lexer.EOF {
+		key := p.parseExpr()
+		p.expect(lexer.COLON, "':' after map key")
+		val := p.parseExpr()
+		if key != nil && val != nil {
+			m.Keys = append(m.Keys, key)
+			m.Values = append(m.Values, val)
+		}
+		p.skipSemis()
+		if !p.match(lexer.COMMA) {
+			break
+		}
+		p.skipSemis()
+	}
+	p.expect(lexer.RBRACE, "'}' to close map literal")
+	return m
 }
 
 func (p *Parser) parseStructLit(nameTok lexer.Token) ast.Expr {

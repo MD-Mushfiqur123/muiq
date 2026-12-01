@@ -226,6 +226,15 @@ func (p *Printer) expr(e Expr) {
 			p.expr(el)
 		}
 		p.b.WriteString(")")
+	case *MapLit:
+		p.b.WriteString("(map")
+		for i := range ex.Keys {
+			p.b.WriteString(" ")
+			p.expr(ex.Keys[i])
+			p.b.WriteString(":")
+			p.expr(ex.Values[i])
+		}
+		p.b.WriteString(")")
 	case *StructLit:
 		p.b.WriteString("(" + ex.Name + "{")
 		for i, f := range ex.Fields {

@@ -22,6 +22,8 @@ fn main() {
     g.x += 3
     let h = if a > 1 { 1 } else { 2 }
     let arr = [1, 2, 3]
+    let m = {"a": 1, "b": 2}
+    m["c"] = 3
     let s = "str"
     let n = nil
     print(a, b, c, d, e, g, h, arr, s, n)
@@ -33,7 +35,7 @@ fn main() {
 	}
 	prog := New(toks).Parse()
 	out := ast.Print(prog)
-	for _, want := range []string{"(call print", "(index a 1)", "P{x: 1}", "if-expr", "(== ", "(&& ", "(|| ", "(! true)", "(- a)"} {
+	for _, want := range []string{"(call print", "(index a 1)", "P{x: 1}", "if-expr", "(== ", "(&& ", "(|| ", "(! true)", "(- a)", "(map "} {
 		if !strings.Contains(out, want) {
 			t.Errorf("print output missing %q in:\n%s", want, out)
 		}

@@ -235,7 +235,7 @@ func TestCheckerMoreErrors(t *testing.T) {
 		{"call void", "fn main() { let x = 1\nx(1) }", "MQ3007"},
 		{"print arg type ok", "fn main() { print(\"x\") }", ""},
 		{"eq mixed types", "fn main() { print(1 == \"a\") }", "MQ3003"},
-		{"lt non-number", "fn main() { print(\"a\" < \"b\") }", "MQ3003"},
+		{"lt non-number", "fn main() { print(\"a\" < 1) }", "MQ3003"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -388,5 +388,106 @@ func TestCheckerNoPanicOnMalformedFuzzInput(t *testing.T) {
 		prog := parser.New(toks).Parse()
 		c := New()
 		c.Check(prog)
+	}
+}
+
+func TestCheckerMaps(t *testing.T) {
+	valid := []string{
+		"fn main() { let m: map[str]int = {\"a\": 1}; print(m[\"a\"]) }",
+		"fn main() { let m = {1: \"x\"}; m[2] = \"y\"; print(m[2]) }",
+		"fn main() { let m: map[bool]float = {true: 1.5}; print(len(m)) }",
+		"fn main() { let m = {\"xs\": [1]}; print(m[\"xs\"][0]) }",
+		"fn main() { let m: map[str]int = {} }",
+	}
+	for _, src := range valid {
+		if errs := checkSrc(t, src); len(errs) != 0 {
+			t.Errorf("%s: unexpected errors %v", src, errs)
+		}
+	}
+	errCases := []struct{ name, src, code string }{
+		{"empty map untyped", "fn main() { let m = {} }", "MQ3003"},
+		{"mixed keys", "fn main() { let m = {\"a\": 1, 2: 3} }", "MQ3003"},
+		{"mixed values", "fn main() { let m = {\"a\": 1, \"b\": 1.5} }", "MQ3003"},
+		{"bad key type index", "fn main() { let m = {\"a\": 1}; print(m[2]) }", "MQ3003"},
+		{"map key type in annotation", "fn main() { let m: map[int[]]int = {} }", "MQ3003"},
+		{"assign to map elem", "fn main() { let m = {\"a\": 1}; m[\"a\"] = \"x\" }", "MQ3003"},
+		{"index non-map", "fn main() { let x = 1; print(x[\"a\"]) }", "MQ3003"},
+	}
+	for _, tc := range errCases {
+		errs := checkSrc(t, tc.src)
+		found := false
+		for _, e := range errs {
+			if strings.HasPrefix(e, tc.code) {
+				found = true
+			}
+		}
+		if !found {
+			t.Errorf("%s (%s): expected %s, got %v", tc.name, tc.src, tc.code, errs)
+		}
+	}
+}
+
+func TestCheckerArrayBuiltins(t *testing.T) {
+	valid := []string{
+		"fn main() { print(first([1, 2])) }",
+		"fn main() { print(last([1, 2])) }",
+		"fn main() { let r = rest([1, 2]); print(len(r)) }",
+		"fn main() { let xs = [1]; push(xs, 2); print(xs) }",
+		"fn main() { let xs = [\"a\"]; push(xs, \"b\"); print(xs) }",
+		"fn main() { print(\"a\" < \"b\") }",
+		"fn main() { print(\"a\" >= \"a\") }",
+	}
+	for _, src := range valid {
+		if errs := checkSrc(t, src); len(errs) != 0 {
+			t.Errorf("%s: unexpected errors %v", src, errs)
+		}
+	}
+	errCases := []struct{ name, src, code string }{
+		{"first non-array", "fn main() { print(first(1)) }", "MQ3003"},
+		{"push type mismatch", "fn main() { let xs = [1]; push(xs, \"a\") }", "MQ3003"},
+		{"push arity", "fn main() { let xs = [1]; push(xs) }", "MQ3004"},
+		{"first arity", "fn main() { first([1], [2]) }", "MQ3004"},
+		{"rest non-array", "fn main() { let r = rest(nil) }", "MQ3003"},
+		{"str vs int compare", "fn main() { print(\"a\" <= 1) }", "MQ3003"},
+	}
+	for _, tc := range errCases {
+		errs := checkSrc(t, tc.src)
+		found := false
+		for _, e := range errs {
+			if strings.HasPrefix(e, tc.code) {
+				found = true
+			}
+		}
+		if !found {
+			t.Errorf("%s (%s): expected %s, got %v", tc.name, tc.src, tc.code, errs)
+		}
+	}
+}
+
+func TestMapTypeString(t *testing.T) {
+	m := MapType{Key: Prim(TStr), Elem: ArrayType{Elem: Prim(TInt)}}
+	if m.String() != "map[str]int[]" {
+		t.Errorf("MapType.String: %q", m.String())
+	}
+}
+
+func TestCheckerMapNilValueNoPanic(t *testing.T) {
+	srcs := []string{
+		"00000!{0",
+		"fn main() { let m = {\"a\": } }",
+		"fn main() { let m = {: 1} }",
+		"fn main() { let m = {\"a\": 1, } }",
+	}
+	for _, src := range srcs {
+		l := lexer.New(src)
+		toks := l.Tokenize()
+		prog := parser.New(toks).Parse()
+		c := New()
+		c.Check(prog)
+		for _, err := range c.Errors() {
+			if strings.Contains(err.Msg, "panic") {
+				t.Fatalf("unexpected error: %+v", err)
+			}
+		}
 	}
 }

@@ -221,13 +221,12 @@ func (vm *VM) runFrames() error {
 
 		op := compiler.Op(ch.Code[f.IP])
 		f.IP++
-		_ = ch.LineFor(f.IP - 1)
 
 		switch op {
 		case compiler.OP_PUSH_CONST:
 			idx := ch.ReadOperand16(f.IP)
 			f.IP += 2
-			vm.push(vm.constToValue(ch.Consts[idx]))
+			vm.push(vm.constToValue(&ch.Consts[idx]))
 
 		case compiler.OP_POP:
 			vm.LastPopped = vm.pop()
@@ -246,15 +245,25 @@ func (vm *VM) runFrames() error {
 			b, a := vm.pop(), vm.pop()
 			if a.K == KStr && b.K == KStr {
 				vm.push(StrValue(a.S + b.S))
+			} else if a.K == KInt && b.K == KInt {
+				vm.push(IntValue(a.I + b.I))
 			} else {
 				vm.push(vm.arith(a, b, "+"))
 			}
 		case compiler.OP_SUB:
 			b, a := vm.pop(), vm.pop()
-			vm.push(vm.arith(a, b, "-"))
+			if a.K == KInt && b.K == KInt {
+				vm.push(IntValue(a.I - b.I))
+			} else {
+				vm.push(vm.arith(a, b, "-"))
+			}
 		case compiler.OP_MUL:
 			b, a := vm.pop(), vm.pop()
-			vm.push(vm.arith(a, b, "*"))
+			if a.K == KInt && b.K == KInt {
+				vm.push(IntValue(a.I * b.I))
+			} else {
+				vm.push(vm.arith(a, b, "*"))
+			}
 		case compiler.OP_DIV:
 			b, a := vm.pop(), vm.pop()
 			if a.K == KInt && b.K == KInt {
@@ -297,16 +306,40 @@ func (vm *VM) runFrames() error {
 			vm.push(BoolValue(!valuesEqual(a, b)))
 		case compiler.OP_LT:
 			b, a := vm.pop(), vm.pop()
-			vm.push(BoolValue(a.AsFloat() < b.AsFloat()))
+			if a.K == KInt && b.K == KInt {
+				vm.push(BoolValue(a.I < b.I))
+			} else if a.K == KStr && b.K == KStr {
+				vm.push(BoolValue(a.S < b.S))
+			} else {
+				vm.push(BoolValue(a.AsFloat() < b.AsFloat()))
+			}
 		case compiler.OP_LTE:
 			b, a := vm.pop(), vm.pop()
-			vm.push(BoolValue(a.AsFloat() <= b.AsFloat()))
+			if a.K == KInt && b.K == KInt {
+				vm.push(BoolValue(a.I <= b.I))
+			} else if a.K == KStr && b.K == KStr {
+				vm.push(BoolValue(a.S <= b.S))
+			} else {
+				vm.push(BoolValue(a.AsFloat() <= b.AsFloat()))
+			}
 		case compiler.OP_GT:
 			b, a := vm.pop(), vm.pop()
-			vm.push(BoolValue(a.AsFloat() > b.AsFloat()))
+			if a.K == KInt && b.K == KInt {
+				vm.push(BoolValue(a.I > b.I))
+			} else if a.K == KStr && b.K == KStr {
+				vm.push(BoolValue(a.S > b.S))
+			} else {
+				vm.push(BoolValue(a.AsFloat() > b.AsFloat()))
+			}
 		case compiler.OP_GTE:
 			b, a := vm.pop(), vm.pop()
-			vm.push(BoolValue(a.AsFloat() >= b.AsFloat()))
+			if a.K == KInt && b.K == KInt {
+				vm.push(BoolValue(a.I >= b.I))
+			} else if a.K == KStr && b.K == KStr {
+				vm.push(BoolValue(a.S >= b.S))
+			} else {
+				vm.push(BoolValue(a.AsFloat() >= b.AsFloat()))
+			}
 
 		case compiler.OP_NOT:
 			v := vm.pop()
@@ -493,6 +526,14 @@ func (vm *VM) runFrames() error {
 		case compiler.OP_GET_INDEX:
 			idxV := vm.pop()
 			xV := vm.pop()
+			if xV.K == KObj && xV.Obj.Kind == OMap {
+				v, ok := xV.Obj.Map[idxV]
+				if !ok {
+					panic(vm.runtimeError(CodeIndexOOB, fmt.Sprintf("map key %s not found", FormatValue(idxV))))
+				}
+				vm.push(v)
+				continue
+			}
 			if xV.K == KStr {
 				i := int(idxV.I)
 				runes := []rune(xV.S)
@@ -515,6 +556,14 @@ func (vm *VM) runFrames() error {
 			valV := vm.pop()
 			idxV := vm.pop()
 			xV := vm.pop()
+			if xV.K == KObj && xV.Obj.Kind == OMap {
+				if !validMapKey(idxV) {
+					panic(vm.runtimeError(CodeNilDeref, "map key must be int, str, or bool"))
+				}
+				xV.Obj.Map[idxV] = valV
+				vm.push(valV)
+				continue
+			}
 			if xV.K != KObj || xV.Obj.Kind != OArr {
 				panic(vm.runtimeError(CodeNilDeref, "cannot index into a non-array value"))
 			}
@@ -524,6 +573,51 @@ func (vm *VM) runFrames() error {
 			}
 			xV.Obj.Arr[i] = valV
 			vm.push(valV)
+
+		case compiler.OP_NEW_MAP:
+			count := int(ch.ReadOperand16(f.IP))
+			f.IP += 2
+			m := vm.newMapObj(count)
+			for i := 0; i < count; i++ {
+				valV := vm.pop()
+				keyV := vm.pop()
+				m.Map[keyV] = valV
+			}
+			vm.push(Value{K: KObj, Obj: m})
+
+		case compiler.OP_FIRST:
+			xV := vm.pop()
+			if xV.K != KObj || xV.Obj.Kind != OArr || len(xV.Obj.Arr) == 0 {
+				panic(vm.runtimeError(CodeIndexOOB, "first expects a non-empty array"))
+			}
+			vm.push(xV.Obj.Arr[0])
+
+		case compiler.OP_LAST:
+			xV := vm.pop()
+			if xV.K != KObj || xV.Obj.Kind != OArr || len(xV.Obj.Arr) == 0 {
+				panic(vm.runtimeError(CodeIndexOOB, "last expects a non-empty array"))
+			}
+			vm.push(xV.Obj.Arr[len(xV.Obj.Arr)-1])
+
+		case compiler.OP_REST:
+			xV := vm.pop()
+			if xV.K != KObj || xV.Obj.Kind != OArr {
+				panic(vm.runtimeError(CodeNilDeref, "rest expects an array"))
+			}
+			restArr := vm.newArrayObj(len(xV.Obj.Arr))
+			if len(xV.Obj.Arr) > 1 {
+				restArr.Arr = append(restArr.Arr, xV.Obj.Arr[1:]...)
+			}
+			vm.push(Value{K: KObj, Obj: restArr})
+
+		case compiler.OP_PUSH:
+			valV := vm.pop()
+			xV := vm.pop()
+			if xV.K != KObj || xV.Obj.Kind != OArr {
+				panic(vm.runtimeError(CodeNilDeref, "push expects an array"))
+			}
+			xV.Obj.Arr = append(xV.Obj.Arr, valV)
+			vm.push(xV)
 
 		case compiler.OP_PRINT:
 			v := vm.peek()
@@ -536,8 +630,10 @@ func (vm *VM) runFrames() error {
 				vm.push(IntValue(int64(len([]rune(v.S)))))
 			case v.K == KObj && v.Obj.Kind == OArr:
 				vm.push(IntValue(int64(len(v.Obj.Arr))))
+			case v.K == KObj && v.Obj.Kind == OMap:
+				vm.push(IntValue(int64(len(v.Obj.Map))))
 			default:
-				panic(vm.runtimeError(CodeNilDeref, "len expects an array or str"))
+				panic(vm.runtimeError(CodeNilDeref, "len expects an array, map, or str"))
 			}
 
 		case compiler.OP_GC_COLLECT:
@@ -557,7 +653,7 @@ func (vm *VM) popFrame() {
 	vm.frames = vm.frames[:len(vm.frames)-1]
 }
 
-func (vm *VM) constToValue(ct compiler.Const) Value {
+func (vm *VM) constToValue(ct *compiler.Const) Value {
 	switch ct.Kind {
 	case compiler.ConstInt:
 		return IntValue(ct.Int)
@@ -672,7 +768,7 @@ func valuesEqual(a, b Value) bool {
 	case KFloat:
 		return a.F == b.F
 	case KBool:
-		return a.B == b.B
+		return a.I == b.I
 	case KStr:
 		return a.S == b.S
 	case KNil:
