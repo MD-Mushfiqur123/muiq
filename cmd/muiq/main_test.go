@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mycreation-art/muiq/internal/checker"
-	"github.com/mycreation-art/muiq/internal/vm"
+	"github.com/MD-Mushfiqur123/muiq/internal/checker"
+	"github.com/MD-Mushfiqur123/muiq/internal/vm"
 )
 
 func writeTemp(t *testing.T, name, src string) string {

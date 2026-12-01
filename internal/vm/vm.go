@@ -7,7 +7,7 @@ import (
 	"strings"
 	"unsafe"
 
-	"github.com/mycreation-art/muiq/internal/compiler"
+	"github.com/MD-Mushfiqur123/muiq/internal/compiler"
 )
 
 const (

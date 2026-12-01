@@ -2,8 +2,8 @@
 
 **A statically-typed language with its own compiler, VM, and GC — growing into a full general-purpose language.**
 
-[![CI](https://github.com/mycreation-art/muiq/actions/workflows/ci.yml/badge.svg)](https://github.com/mycreation-art/muiq/actions/workflows/ci.yml)
-[![Go Report Card](https://goreportcard.com/badge/github.com/mycreation-art/muiq)](https://goreportcard.com/report/github.com/mycreation-art/muiq)
+[![CI](https://github.com/MD-Mushfiqur123/muiq/actions/workflows/ci.yml/badge.svg)](https://github.com/MD-Mushfiqur123/muiq/actions/workflows/ci.yml)
+[![Go Report Card](https://goreportcard.com/badge/github.com/MD-Mushfiqur123/muiq)](https://goreportcard.com/report/github.com/MD-Mushfiqur123/muiq)
 
 Muiq is a statically-typed scripting language with a hand-written lexer, a
 Pratt parser, a type checker, a bytecode compiler, a stack-based VM, and its
@@ -72,7 +72,7 @@ fn main() {
 ## Install
 
 ```sh
-go install github.com/mycreation-art/muiq/cmd/muiq@latest
+go install github.com/MD-Mushfiqur123/muiq/cmd/muiq@latest
 ```
 
 ## Usage
