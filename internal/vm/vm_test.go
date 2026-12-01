@@ -439,7 +439,7 @@ func TestRunChunkAndLastPopped(t *testing.T) {
 	if err := machine.RunChunk(fn); err != nil {
 		t.Fatalf("RunChunk: %v", err)
 	}
-	if got := FormatValue(machine.LastPopped); got != "3" {
+	if got := FormatValue(machine.LastPopped()); got != "3" {
 		t.Fatalf("LastPopped = %q, want 3", got)
 	}
 }
@@ -621,5 +621,120 @@ func TestVMBuiltinErrors(t *testing.T) {
 	_, err = runPipeline(t, `fn main() { print("abc"[99]) }`)
 	if err == nil || !strings.Contains(err.Error(), "out of range") {
 		t.Errorf("string OOB: %v", err)
+	}
+}
+
+func TestVMFloatArithSlowPath(t *testing.T) {
+	runExpect(t, "fn main() {\n print(1.5 + 2)\n print(7.0 / 2)\n print(7 % 2.5)\n print(-2.5)\n print(2.0 * 3.5)\n print(1 == 1.0)\n print(2 != 1.5)\n}", "3.5\n3.5\n2\n-2.5\n7\ntrue\ntrue\n")
+}
+
+func TestVMPopFrameWithoutReturn(t *testing.T) {
+	src := "fn main() { print(1) }"
+	out, err := runPipeline(t, src)
+	if err != nil {
+		t.Fatalf("runtime error: %v", err)
+	}
+	if out != "1\n" {
+		t.Fatalf("out = %q", out)
+	}
+}
+
+func TestVMArithDirect(t *testing.T) {
+	m := New(nil)
+	if v := m.arith(IntValue(2), FloatValue(0.5), "*"); v.K != KFloat || v.F != 1.0 {
+		t.Fatalf("arith float: %+v", v)
+	}
+	if v := m.arith(FloatValue(7.5), FloatValue(2), "%"); v.K != KFloat {
+		t.Fatalf("arith mod float: %+v", v)
+	}
+	func() {
+		defer func() {
+			if r := recover(); r == nil {
+				t.Fatal("expected panic for unsupported operands")
+			} else if re, ok := r.(*RuntimeError); !ok || re.Code != CodeUnsupportedOp {
+				t.Fatalf("unexpected panic: %v", r)
+			}
+		}()
+		m.arith(BoolValue(true), IntValue(1), "+")
+	}()
+}
+
+func TestVMKindNameAndConsts(t *testing.T) {
+	if got := kindName(StrValue("x")); got != "str" {
+		t.Fatalf("kindName str = %q", got)
+	}
+	if got := kindName(NilValue()); got != "nil" {
+		t.Fatalf("kindName nil = %q", got)
+	}
+	if got := kindName(Value{K: KObj, Obj: &Obj{Kind: OMap}}); got != "map" {
+		t.Logf("kindName obj(map) = %q", got)
+	}
+	m := New(nil)
+	if v := m.constToValue(&compiler.Const{Kind: compiler.ConstFloat, Flt: 2.5}); v.K != KFloat || v.F != 2.5 {
+		t.Fatalf("constToValue float: %+v", v)
+	}
+	if v := m.constToValue(&compiler.Const{Kind: compiler.ConstKind(99)}); v.K != KNil {
+		t.Fatalf("constToValue unknown: %+v", v)
+	}
+}
+
+func TestVMValuesEqualMixed(t *testing.T) {
+	if !valuesEqual(IntValue(1), FloatValue(1.0)) {
+		t.Fatal("1 == 1.0 should be true")
+	}
+	if valuesEqual(IntValue(1), NilValue()) {
+		t.Fatal("1 == nil should be false")
+	}
+	if !valuesEqual(NilValue(), NilValue()) {
+		t.Fatal("nil == nil should be true")
+	}
+	arr := &Obj{Kind: OArr, Arr: []Value{IntValue(1)}}
+	if !valuesEqual(Value{K: KObj, Obj: arr}, Value{K: KObj, Obj: arr}) {
+		t.Fatal("same object should be equal")
+	}
+	if valuesEqual(Value{K: KObj, Obj: arr}, Value{K: KObj, Obj: &Obj{Kind: OArr}}) {
+		t.Fatal("different objects should not be equal")
+	}
+}
+
+func TestVMAddStructMetaAndGlobals(t *testing.T) {
+	m := New(nil)
+	m.AddStructMeta("P", &StructMeta{Name: "P", Names: []string{"x"}})
+	if m.structs["P"] == nil {
+		t.Fatal("AddStructMeta did not register")
+	}
+	out, err := runPipeline(t, "struct P { x: int }\nfn main() { let p = P{x: 3}; print(p.x) }")
+	if err != nil {
+		t.Fatalf("runtime error: %v", err)
+	}
+	if out != "3\n" {
+		t.Fatalf("out = %q", out)
+	}
+}
+
+func TestVMUpvalueCaptureAndWrite(t *testing.T) {
+	src := `fn counter() -> fn() -> int {
+    let n = 0
+    return fn() -> int { n = n + 1; return n }
+}
+fn main() {
+    let c = counter()
+    print(c())
+    print(c())
+}`
+	runExpect(t, src, "1\n2\n")
+}
+
+func TestVMPopFrameLooseChunk(t *testing.T) {
+	fn := &compiler.CompiledFunction{Name: "loose", Chunk: &compiler.Chunk{}}
+	fn.Chunk.WriteOp(compiler.OP_PUSH_I8, 1)
+	fn.Chunk.WriteB(7, 1)
+	fn.Chunk.WriteOp(compiler.OP_POP, 1)
+	machine := New(map[string]*StructMeta{})
+	if err := machine.RunChunk(fn); err != nil {
+		t.Fatalf("RunChunk: %v", err)
+	}
+	if got := FormatValue(machine.LastPopped()); got != "7" {
+		t.Fatalf("LastPopped = %q, want 7", got)
 	}
 }

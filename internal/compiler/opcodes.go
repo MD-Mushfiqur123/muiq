@@ -62,6 +62,8 @@ const (
 	OP_PRINT
 	OP_LEN
 	OP_GC_COLLECT
+
+	OP_PUSH_I8
 )
 
 var opNames = map[Op]string{
@@ -113,6 +115,7 @@ var opNames = map[Op]string{
 	OP_PRINT:         "PRINT",
 	OP_LEN:           "LEN",
 	OP_GC_COLLECT:    "GC_COLLECT",
+	OP_PUSH_I8:       "PUSH_I8",
 }
 
 func (o Op) String() string {
@@ -130,7 +133,7 @@ func (o Op) OperandBytes() int {
 	case OP_NEW_STRUCT:
 		return 3
 	case OP_LOAD_LOCAL, OP_STORE_LOCAL, OP_GET_UPVALUE, OP_SET_UPVALUE,
-		OP_CALL, OP_GET_FIELD, OP_SET_FIELD:
+		OP_CALL, OP_GET_FIELD, OP_SET_FIELD, OP_PUSH_I8:
 		return 1
 	}
 	return 0

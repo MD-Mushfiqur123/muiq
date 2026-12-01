@@ -359,7 +359,7 @@ func (rs *replState) run(src string) {
 	if len(prog.Decls) > 0 {
 		if es, ok := prog.Decls[len(prog.Decls)-1].(*ast.ExprStmt); ok {
 			if _, isAssign := es.X.(*ast.Assign); !isAssign {
-				fmt.Println("=> " + vm.FormatValue(rs.machine.LastPopped))
+				fmt.Println("=> " + vm.FormatValue(rs.machine.LastPopped()))
 			}
 		}
 	}
